@@ -433,7 +433,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Indent();
         var firstClear = Config.FirstClearChancePercent;
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderInt("首次通關機率（%）##firstClear", ref firstClear, 0, 100))
         {
             Config.FirstClearChancePercent = Math.Clamp(firstClear, 0, 100);
@@ -497,7 +497,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Indent();
         var step = (int)Math.Clamp(Config.GilMilestoneStep, 10_000, int.MaxValue);
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.InputInt("每跨過多少 Gil 算一次##gilStep", ref step, 100_000, 1_000_000))
         {
             Config.GilMilestoneStep = Math.Clamp(step, 10_000, int.MaxValue);
@@ -517,7 +517,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Indent();
         var hpThreshold = Config.LowHpThresholdPercent;
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderInt("血量門檻（%）##lowHpThreshold", ref hpThreshold, 1, 99))
         {
             Config.LowHpThresholdPercent = Math.Clamp(hpThreshold, 1, 99);
@@ -533,7 +533,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Indent();
         var markedCount = Config.MarkedByManyCount;
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderInt("幾個人鎖定我才算##markedCount", ref markedCount, 1, 8))
         {
             Config.MarkedByManyCount = Math.Clamp(markedCount, 1, 8);
@@ -549,7 +549,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Indent();
         var behindRange = Config.EnemyBehindRange;
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderFloat("距離（碼）##behindRange", ref behindRange, 1f, 50f, "%.0f"))
         {
             Config.EnemyBehindRange = Math.Clamp(behindRange, 1f, 50f);
@@ -557,7 +557,7 @@ public sealed class ConfigWindow : Window
         }
 
         var behindCount = Config.EnemyBehindCount;
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderInt("幾個人繞到後面才算##behindCount", ref behindCount, 1, 8))
         {
             Config.EnemyBehindCount = Math.Clamp(behindCount, 1, 8);
@@ -625,7 +625,7 @@ public sealed class ConfigWindow : Window
         ImGui.Spacing();
 
         var cooldown = Config.CooldownSeconds;
-        ImGui.SetNextItemWidth(260f);
+        ImGui.SetNextItemWidth(UiScale.Px(260f));
         if (ImGui.SliderInt("全域冷卻（秒）", ref cooldown, 0, 900))
         {
             Config.CooldownSeconds = cooldown;
@@ -636,7 +636,7 @@ public sealed class ConfigWindow : Window
             ImGui.SetTooltip(GlobalCooldownTooltip);
 
         var chance = Config.ChancePercent;
-        ImGui.SetNextItemWidth(260f);
+        ImGui.SetNextItemWidth(UiScale.Px(260f));
         if (ImGui.SliderInt("觸發機率（%）", ref chance, 0, 100))
         {
             Config.ChancePercent = chance;
@@ -657,7 +657,7 @@ public sealed class ConfigWindow : Window
         ImGui.Spacing();
 
         var host = Config.TtsHost;
-        ImGui.SetNextItemWidth(300f);
+        ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("橋接位址##ttsHost", ref host, 256))
         {
             Config.TtsHost = host;
@@ -670,7 +670,7 @@ public sealed class ConfigWindow : Window
             ImGui.SetTooltip(TtsHostTooltip);
 
         var apiKey = Config.TtsApiKey;
-        ImGui.SetNextItemWidth(300f);
+        ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("API Key##ttsApiKey", ref apiKey, 256, ImGuiInputTextFlags.Password))
         {
             Config.TtsApiKey = apiKey;
@@ -715,7 +715,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Spacing();
         var volume = Config.Volume;
-        ImGui.SetNextItemWidth(260f);
+        ImGui.SetNextItemWidth(UiScale.Px(260f));
         if (ImGui.SliderFloat("音量", ref volume, 0f, 1f, "%.2f"))
         {
             Config.Volume = Math.Clamp(volume, 0f, 1f);
@@ -746,7 +746,7 @@ public sealed class ConfigWindow : Window
 
         if (probeState == SpeakerProbeState.Ok && speakers.Count > 0)
         {
-            ImGui.SetNextItemWidth(300f);
+            ImGui.SetNextItemWidth(UiScale.Px(300f));
             if (ImGui.BeginCombo("聲線##voice", current))
             {
                 foreach (var speaker in speakers)
@@ -768,7 +768,7 @@ public sealed class ConfigWindow : Window
 
         // 沒有清單就退成手填，並且在列上寫清楚「這是沒查到，不是只有這一個」。
         var voice = current;
-        ImGui.SetNextItemWidth(300f);
+        ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("聲線##voiceManual", ref voice, 64))
         {
             Config.VoiceId = voice;
@@ -902,7 +902,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Spacing();
 
-        ImGui.SetNextItemWidth(400f);
+        ImGui.SetNextItemWidth(UiScale.Px(400f));
         ImGui.InputText("收到的 zip 路徑##importPath", ref importPath, 512);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("把朋友傳給你的 zip 檔路徑貼在這裡（例如存到桌面之後，從檔案總管複製路徑）。");
@@ -1096,7 +1096,7 @@ public sealed class ConfigWindow : Window
 
         // 🔴 冷卻欄給固定寬：清除鈕「×」只在「有自訂覆寫」時才出現，讓欄寬自動貼合的話，
         //    改一個數字整張表就會左右跳一下。
-        ImGui.TableSetupColumn("冷卻（秒）", ImGuiTableColumnFlags.WidthFixed, 140f);
+        ImGui.TableSetupColumn("冷卻（秒）", ImGuiTableColumnFlags.WidthFixed, UiScale.Px(140f));
         ImGui.TableSetupColumn("語音");
         ImGui.TableSetupColumn("合成");
         ImGui.TableSetupColumn("試播");
@@ -1142,7 +1142,7 @@ public sealed class ConfigWindow : Window
                 ? pending
                 : plugin.Pool.FirstTextOf(category) ?? string.Empty;
 
-            ImGui.SetNextItemWidth(200f);
+            ImGui.SetNextItemWidth(UiScale.Px(200f));
             if (ImGui.InputText($"##short-{i}", ref draft, 128))
                 shortDrafts[category] = draft;
 
@@ -1168,7 +1168,7 @@ public sealed class ConfigWindow : Window
                 : $"預設 {Math.Max(0, Config.CooldownSeconds)} 秒（來源：全域）";
             var cooldown = Config.CooldownOf(category);
 
-            ImGui.SetNextItemWidth(110f);
+            ImGui.SetNextItemWidth(UiScale.Px(110f));
             if (ImGui.InputInt($"##cd-{i}", ref cooldown, 1, 10))
                 Config.SetCooldown(category, Math.Clamp(cooldown, 0, 3600));
 
@@ -1365,7 +1365,7 @@ public sealed class ConfigWindow : Window
         // 「每次生成句數」放在表頭旁邊：它決定的就是下面每一列「生成」按下去會跟模型要幾句。
         ImGui.SameLine();
         var count = Config.GenerateCountPerCategory;
-        ImGui.SetNextItemWidth(110f);
+        ImGui.SetNextItemWidth(UiScale.Px(110f));
         if (ImGui.InputInt("每次生成句數##genCount", ref count, 1, 5))
         {
             Config.GenerateCountPerCategory = Math.Clamp(count, GenerateCountMin, GenerateCountMax);
@@ -1589,7 +1589,7 @@ public sealed class ConfigWindow : Window
         var running = plugin.Jobs.IsRunning;
 
         var name = newCategoryName;
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.InputText("##newCategory", ref name, 64))
         {
             newCategoryName = name;
@@ -1746,7 +1746,7 @@ public sealed class ConfigWindow : Window
         }
 
         var maxLength = editingMaxLength;
-        ImGui.SetNextItemWidth(160f);
+        ImGui.SetNextItemWidth(UiScale.Px(160f));
         if (ImGui.InputInt("句長上限覆寫（0＝沿用）##editMaxLength", ref maxLength, 1, 5))
             editingMaxLength = Math.Clamp(maxLength, 0, PraiseText.SliderMax);
 
@@ -1763,7 +1763,7 @@ public sealed class ConfigWindow : Window
         }
 
         var minLength = editingMinLength;
-        ImGui.SetNextItemWidth(160f);
+        ImGui.SetNextItemWidth(UiScale.Px(160f));
         if (ImGui.InputInt("句長下限覆寫（0＝沿用）##editMinLength", ref minLength, 1, 5))
             editingMinLength = Math.Clamp(minLength, 0, PraiseText.SliderMax);
 
@@ -1885,7 +1885,7 @@ public sealed class ConfigWindow : Window
         ImGui.TextDisabled("Gemini（只在按「全部擴充」或情境表格的「生成」時才會連網；遊戲中完全不用）");
 
         var key = Config.GeminiApiKey;
-        ImGui.SetNextItemWidth(300f);
+        ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("API 金鑰##geminiKey", ref key, 256, ImGuiInputTextFlags.Password))
         {
             Config.GeminiApiKey = key;
@@ -1909,7 +1909,7 @@ public sealed class ConfigWindow : Window
             ImGui.SetTooltip("金鑰不會顯示出來，也不會寫進記錄檔。要換就直接在左邊重打一次。");
 
         var model = Config.GeminiModel;
-        ImGui.SetNextItemWidth(300f);
+        ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("模型##geminiModel", ref model, 128))
         {
             Config.GeminiModel = model;
@@ -2019,7 +2019,7 @@ public sealed class ConfigWindow : Window
         ImGui.Spacing();
 
         var maxLength = ClampedMaxLength();
-        ImGui.SetNextItemWidth(200f);
+        ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderInt("全域句長上限（字）##maxPraiseLength", ref maxLength, PraiseText.SliderMin, PraiseText.SliderMax))
         {
             Config.MaxPraiseLength = Math.Clamp(maxLength, PraiseText.SliderMin, PraiseText.SliderMax);
