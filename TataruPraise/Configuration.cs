@@ -5,24 +5,6 @@ using Dalamud.Configuration;
 
 namespace TataruPraise;
 
-/// <summary>文字後端模式。</summary>
-/// <remarks>
-/// ⚠️ 目前<b>只實作 <see cref="Pool"/></b>。另外兩個值先佔位，讓設定檔的欄位語意固定下來，
-/// 之後補做時不必再改一次設定結構（改列舉的數值＝既有使用者的設定靜默跑到別的模式去）。
-/// 📌 列舉刻意從 0 開始且 0 就是預設值——沒有零值的列舉會讓 <c>default</c> 落在無效值上。
-/// </remarks>
-public enum TextBackend
-{
-    /// <summary>純池：執行期零 HTTP，只從本機誇獎池挑句、播事先合成好的快取。</summary>
-    Pool = 0,
-
-    /// <summary>雲端即時（Gemini）。TODO：尚未實作，選了等同 <see cref="Pool"/>。</summary>
-    GeminiLive = 1,
-
-    /// <summary>本機即時（Ollama）。TODO：尚未實作，選了等同 <see cref="Pool"/>。</summary>
-    OllamaLive = 2,
-}
-
 public sealed class Configuration : IPluginConfiguration
 {
     public const int CurrentVersion = 1;
@@ -158,8 +140,8 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>聲線 id（橋接 <c>GET /speakers</c> 回的 <c>voice_id</c>）。</summary>
     public string VoiceId { get; set; } = "塔塔露";
 
-    // ── 文字後端 ────────────────────────────────────────────────────
-    public TextBackend Backend { get; set; } = TextBackend.Pool;
+    // ── 文字來源（Gemini 只在使用者按「擴充」時用；遊戲中只播池裡的快取）──────────
+    // 舊版設定檔裡的 "Backend" 鍵沒有對應屬性，讀檔時忽略。
 
     /// <summary>Gemini API 金鑰。🔴 存在 Dalamud 的外掛設定檔裡，不進版控、不寫進 log。</summary>
     public string GeminiApiKey { get; set; } = string.Empty;

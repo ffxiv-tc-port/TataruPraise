@@ -28,8 +28,6 @@ public sealed class PraiseService : IDisposable
     private readonly AudioPlayer audio = new();
     private readonly object cooldownGate = new();
 
-    private DateTime lastSpokenUtc = DateTime.MinValue;
-
     /// <summary>待播槽的鎖。刻意<b>不</b>跟 <c>cooldownGate</c> 共用：兩者的持有時間長短差很多。</summary>
     private readonly object pendingGate = new();
 
@@ -116,27 +114,7 @@ public sealed class PraiseService : IDisposable
         }
     }
 
-    /// <summary>待播槽裡現在放著哪個情境（空字串＝沒有）。UI 與診斷用。</summary>
-    public string PendingCategory
-    {
-        get { lock (pendingGate) return pendingCategory; }
-    }
-
     public AudioPlayer Audio => audio;
-
-    /// <summary>距離「上一次出聲＋全域冷卻秒數」還有幾秒（0＝已過）。不是閘門：真正的冷卻逐情境算。</summary>
-    public double CooldownRemainingSeconds
-    {
-        get
-        {
-            lock (cooldownGate)
-            {
-                var elapsed = (DateTime.UtcNow - lastSpokenUtc).TotalSeconds;
-                var remain = config.CooldownSeconds - elapsed;
-                return remain > 0 ? remain : 0;
-            }
-        }
-    }
 
     /// <summary>
     /// 每個情境上一次出聲的時間（UTC ticks）。
@@ -541,14 +519,13 @@ public sealed class PraiseService : IDisposable
         }
     }
 
-    /// <summary>記下「剛剛出聲了」：全域那份只供查詢，逐情境那份才是真的冷卻閘門。</summary>
-    private void MarkSpoken(string category = "")
+    /// <summary>記下「這個情境剛剛出聲了」：逐情境冷卻的閘門。</summary>
+    private void MarkSpoken(string category)
     {
         var now = DateTime.UtcNow;
         lock (cooldownGate)
         {
-            lastSpokenUtc = now;
-            if (category.Length > 0) lastSpokenPerCategory[category] = now.Ticks;
+            lastSpokenPerCategory[category] = now.Ticks;
         }
     }
 

@@ -10,20 +10,12 @@ namespace TataruPraise.Core;
 /// <para>
 /// 📌 全域上限出廠是 <see cref="ShortDefaultMaxLength"/>（12），只管沒有自己上限的情境（使用者新增的）；
 /// 內建情境各有自己的上限（<see cref="PraiseCategory.MaxLengths"/>），要長句得逐情境覆寫。
-/// 有效上限 12 時提示詞跟模型要 2~10 字，<see cref="DefaultMaxLength"/>（28）時要 12~25 字，
+/// 有效上限 12 時提示詞跟模型要 2~10 字，上限 28（長句誇獎）時要 12~25 字，
 /// 差的那幾格留給標點。上限是<b>硬牆</b>（超過就丟），不是目標值。
 /// </para>
 /// </remarks>
 public static class PraiseText
 {
-    /// <summary>句長上限的預設值（字，不含空白）。<b>長句誇獎</b>用的舊預設。</summary>
-    /// <remarks>
-    /// ⚠️ 這<b>不再是</b>設定的出廠值——出廠值是 <see cref="ShortDefaultMaxLength"/>（12）。
-    /// 這個常數留著當「想要長句誇獎時，上限該填多少」的參考值，
-    /// 也是提示詞算式那五個錨點裡最長的那一個。
-    /// </remarks>
-    public const int DefaultMaxLength = 28;
-
     /// <summary>句長上限的<b>出廠預設值</b>（字，不含空白）。</summary>
     /// <remarks>
     /// 🔴 定調＝「不是要太多對話，只是要有聲音」：每個情境一句極短提示。
@@ -130,6 +122,4 @@ public static class PraiseText
 
         return text;
     }
-
-    public static bool IsTooLong(string text, int maxLength) => CountChars(text) > maxLength;
 }

@@ -189,10 +189,11 @@ public sealed class ConfigWindow : Window
 
     private Configuration Config => plugin.Config;
 
-    // 文字欄位：值逐字寫進設定（當場生效），設定檔只在離開欄位、關窗、卸載時存，不每個字存一次。
+    // 文字欄位與滑桿：值當場寫進設定（當場生效），設定檔只在離開欄位／放開滑桿、關窗、卸載時存，
+    // 不在打字或拖動的每一幀都同步寫一次檔。
     private bool textFieldDirty;
 
-    /// <summary>緊接在文字欄位之後呼叫：離開欄位（Enter／點別處）時存檔。</summary>
+    /// <summary>緊接在文字欄位或滑桿之後呼叫：離開欄位（Enter／點別處）或放開滑桿時存檔。</summary>
     private void SaveTextFieldOnDeactivate()
     {
         if (ImGui.IsItemDeactivatedAfterEdit()) FlushTextFields();
@@ -440,8 +441,10 @@ public sealed class ConfigWindow : Window
         if (ImGui.SliderInt("首次通關機率（%）##firstClear", ref firstClear, 0, 100))
         {
             Config.FirstClearChancePercent = Math.Clamp(firstClear, 0, 100);
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
         {
@@ -524,8 +527,10 @@ public sealed class ConfigWindow : Window
         if (ImGui.SliderInt("血量門檻（%）##lowHpThreshold", ref hpThreshold, 1, 99))
         {
             Config.LowHpThresholdPercent = Math.Clamp(hpThreshold, 1, 99);
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         ImGui.Unindent();
 
@@ -540,8 +545,10 @@ public sealed class ConfigWindow : Window
         if (ImGui.SliderInt("幾個人鎖定我才算##markedCount", ref markedCount, 1, 8))
         {
             Config.MarkedByManyCount = Math.Clamp(markedCount, 1, 8);
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         ImGui.Unindent();
 
@@ -556,16 +563,20 @@ public sealed class ConfigWindow : Window
         if (ImGui.SliderFloat("距離（碼）##behindRange", ref behindRange, 1f, 50f, "%.0f"))
         {
             Config.EnemyBehindRange = Math.Clamp(behindRange, 1f, 50f);
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         var behindCount = Config.EnemyBehindCount;
         ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderInt("幾個人繞到後面才算##behindCount", ref behindCount, 1, 8))
         {
             Config.EnemyBehindCount = Math.Clamp(behindCount, 1, 8);
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         ImGui.Unindent();
 
@@ -634,8 +645,10 @@ public sealed class ConfigWindow : Window
         if (ImGui.SliderInt("全域冷卻（秒）", ref cooldown, 0, 900))
         {
             Config.CooldownSeconds = cooldown;
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(GlobalCooldownTooltip);
@@ -645,8 +658,10 @@ public sealed class ConfigWindow : Window
         if (ImGui.SliderInt("觸發機率（%）", ref chance, 0, 100))
         {
             Config.ChancePercent = chance;
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
         {
@@ -752,8 +767,10 @@ public sealed class ConfigWindow : Window
         if (ImGui.SliderFloat("音量", ref volume, 0f, 1f, "%.2f"))
         {
             Config.Volume = Math.Clamp(volume, 0f, 1f);
-            Config.Save();
+            textFieldDirty = true;
         }
+
+        SaveTextFieldOnDeactivate();
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -1264,10 +1281,6 @@ public sealed class ConfigWindow : Window
         overLimitCount = plugin.Pool.CountLongerThan(Config.MaxLengthOf);
     }
 
-    /// <summary>設定裡的句長上限，夾在滑桿範圍內（設定檔被手改成離譜的值也不會讓 UI 壞掉）。</summary>
-    private int ClampedMaxLength()
-        => Math.Clamp(Config.MaxPraiseLength, PraiseText.SliderMin, PraiseText.SliderMax);
-
     /// <summary>
     /// 主畫面的短句表格：啟用 ｜ 情境 ｜ 短句（直接編輯）｜ 冷卻（直接編輯）｜ 語音 ｜ 合成 ｜ 試播。
     /// </summary>
@@ -1639,11 +1652,14 @@ public sealed class ConfigWindow : Window
                 else
                 {
                     ImGui.TextUnformatted(Truncate(description, DescriptionPreviewChars));
+                    // 換行位置要推在說明框自己的視窗裡：SetTooltip 會開新視窗，推在外面那層沒有作用。
                     if (ImGui.IsItemHovered())
                     {
+                        ImGui.BeginTooltip();
                         ImGui.PushTextWrapPos(ImGui.GetFontSize() * 22f);
-                        ImGui.SetTooltip(description);
+                        ImGui.TextUnformatted(description);
                         ImGui.PopTextWrapPos();
+                        ImGui.EndTooltip();
                     }
                 }
 
@@ -2229,15 +2245,17 @@ public sealed class ConfigWindow : Window
     {
         ImGui.Spacing();
 
-        var maxLength = ClampedMaxLength();
+        var maxLength = Config.ClampedMaxPraiseLength;
         ImGui.SetNextItemWidth(UiScale.Px(200f));
         if (ImGui.SliderInt("全域句長上限（字）##maxPraiseLength", ref maxLength, PraiseText.SliderMin, PraiseText.SliderMax))
         {
             Config.MaxPraiseLength = Math.Clamp(maxLength, PraiseText.SliderMin, PraiseText.SliderMax);
-            Config.Save();
+            textFieldDirty = true;
             statsRefreshedUtc = DateTime.MinValue;
             prunePending = false;
         }
+
+        SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(LengthLimitTooltip);
