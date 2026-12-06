@@ -42,7 +42,8 @@ public sealed class ConfigWindow : Window
 
     private static readonly string MarkedByManyTooltip =
         $"只在 PvP 區域跑。每 {Seconds(TriggerWatcher.AlertPollInterval)} 秒掃一次物件表，數「正在把我當目標」的敵對玩家。\n"
-        + $"敵對判定走 Dalamud 的 StatusFlags.Hostile。冷卻預設 {PraiseCategory.DefaultCooldownSeconds(PraiseCategory.MarkedByMany)} 秒。";
+        + "敵對判定＝遊戲的 Battalion 表（隊伍互相敵對的資料）或敵對旗標亮著，兩者任一。\n"
+        + $"判不出敵我的那一場兩條 PvP 警示都會停用，狀態寫在下面那一行。冷卻預設 {PraiseCategory.DefaultCooldownSeconds(PraiseCategory.MarkedByMany)} 秒。";
 
     private static readonly string EnemyBehindTooltip =
         "只在 PvP 區域跑。三個條件同時成立才算：在我的後半平面（夾角大於 90 度）、\n"
@@ -566,6 +567,8 @@ public sealed class ConfigWindow : Window
 
         ImGui.Unindent();
 
+        DrawPvpJudgeState();
+
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();
@@ -649,6 +652,33 @@ public sealed class ConfigWindow : Window
                 "過了冷卻之後再擲一次骰。只管副本完成、升等、登入、Gil 里程碑這四個觸發；\n"
                 + "警示、內建通知與別的插件的 IPC 呼叫都不擲骰。\n"
                 + "設 0＝這四個都不會響（首次通關除外，它看上面的「首次通關機率」）。");
+        }
+    }
+
+    /// <summary>兩條 PvP 警示旁的「這一場判不判得出敵我」；判不出＝那一場不會響，所以畫在列上。</summary>
+    private void DrawPvpJudgeState()
+    {
+        var watcher = plugin.Triggers;
+        switch (watcher.PvpJudge)
+        {
+            case PvpJudgeState.Ok:
+                ImGui.TextColored(ColorOk, "敵我判定：最近一場 PvP 判得出敵我（Battalion 表＋敵對旗標）");
+                break;
+            case PvpJudgeState.Disabled:
+                ImGui.TextColored(ColorBad, "敵我判定：最近一場 PvP 判不出敵我，那一場這兩條警示停用");
+                break;
+            default:
+                ImGui.TextColored(ColorUnknown, "敵我判定：這次載入還沒進過 PvP，進場後才知道（?）");
+                break;
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(
+                (watcher.PvpJudge == PvpJudgeState.Disabled ? $"原因：{watcher.PvpJudgeReason}。\n" : string.Empty)
+                + "每一場 PvP 開始時檢查一次：讀得到遊戲的 Battalion 表、格式是三隊互相敵對、自己的隊伍編號在表裡，才算判得出。\n"
+                + "判不出的那一場兩條 PvP 警示都不響（不會退回只看敵對旗標——台服前線的敵人那個旗標不會亮），下一場再重判。\n"
+                + "記錄檔每一場有一行結果。");
         }
     }
 

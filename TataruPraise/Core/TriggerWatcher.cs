@@ -11,6 +11,7 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Text;
 using Dalamud.Game.Text.SeStringHandling;
 using Lumina.Excel.Sheets;
+using CSCharacter = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
 namespace TataruPraise.Core;
 
@@ -82,6 +83,23 @@ public sealed class TriggerWatcher : IDisposable
 
     /// <summary>這一輪掃描用的暫存（每次輪詢重用，不要每 250ms 配一個新字典）。</summary>
     private readonly Dictionary<ulong, float> enemyDistanceScratch = [];
+
+    // Battalion 表每次載入只讀一次；讀不到時每一場都停用 PvP 警示（不退回只看旗標）。
+    private BattalionTable? battalionTable;
+    private bool battalionTableTried;
+    private string battalionTableError = string.Empty;
+
+    // 目前這一場的 territory（0＝不在 PvP）；換場就重判敵我。
+    private uint pvpMatchTerritory;
+
+    // 「從背後接近」第一次成立時記一行夾角，供核對前方向量的方向；每次載入一次。
+    private bool behindAngleLogged;
+
+    /// <summary>最近一場 PvP 判不判得出敵我（設定視窗畫在兩條 PvP 警示旁）。</summary>
+    public PvpJudgeState PvpJudge { get; private set; } = PvpJudgeState.NotChecked;
+
+    /// <summary><see cref="PvpJudge"/> 為 <see cref="PvpJudgeState.Disabled"/> 時的原因。</summary>
+    public string PvpJudgeReason { get; private set; } = string.Empty;
 
     private DateTime lastGilPollUtc = DateTime.MinValue;
 
@@ -439,6 +457,7 @@ public sealed class TriggerWatcher : IDisposable
         lastGil = -1;
         lowHpArmed = true;
         lastEnemyDistance.Clear();
+        pvpMatchTerritory = 0;
 
         if (!config.TriggerLogin) return;
 
@@ -475,6 +494,7 @@ public sealed class TriggerWatcher : IDisposable
         lastGil = -1;
         lowHpArmed = true;
         lastEnemyDistance.Clear();
+        pvpMatchTerritory = 0;
 
         // 彈窗的可見性基準也歸零：不把登出前的狀態帶到下一次登入。
         partyInviteVisible = false;
@@ -556,6 +576,14 @@ public sealed class TriggerWatcher : IDisposable
         }
 
         // 🔴 純量在這裡一次抄乾淨，後面完全不再碰 me（包裝不跨迴圈用）。
+        // 位址只在這一輪用：0 就不解參考（GameObjectId 等屬性也會解參考，所以先判）。
+        var myAddress = me.Address;
+        if (myAddress == nint.Zero)
+        {
+            lastEnemyDistance.Clear();
+            return;
+        }
+
         var myId = me.GameObjectId;
         var myPosition = me.Position;
         var myRotation = me.Rotation;
@@ -568,11 +596,70 @@ public sealed class TriggerWatcher : IDisposable
         {
             // 離開 PvP 就把上一輪的距離忘掉：留著會讓下次進場的第一輪誤判成「正在接近」。
             if (lastEnemyDistance.Count > 0) lastEnemyDistance.Clear();
+            pvpMatchTerritory = 0;
             return;
         }
 
         if (!config.TriggerMarkedByMany && !config.TriggerEnemyBehind) return;
-        PollHostilePlayers(myId, myPosition, myRotation);
+        if (!TryGetSelfBattalion(myAddress, out var selfBattalion)) return;
+        PollHostilePlayers(myId, selfBattalion, myPosition, myRotation);
+    }
+
+    /// <summary>
+    /// 這一場判得出敵我就回 true 並給自己的 Battalion；判不出就把這一場兩條 PvP 警示停用。
+    /// </summary>
+    /// <remarks>
+    /// 🔴 判不出（表讀不到或格式不符、自己的值在表外）就整場停用並記一次 Information，
+    /// 不退回只看 <c>StatusFlags.Hostile</c>：那個旗標在台服前線對敵隊全是 false，退回去等於假裝在跑。
+    /// </remarks>
+    private unsafe bool TryGetSelfBattalion(nint myAddress, out byte selfBattalion)
+    {
+        selfBattalion = 0;
+
+        var territory = (uint)Svc.ClientState.TerritoryType;
+        if (territory != pvpMatchTerritory)
+        {
+            pvpMatchTerritory = territory;
+            lastEnemyDistance.Clear();
+            PvpJudge = PvpJudgeState.NotChecked;
+            PvpJudgeReason = string.Empty;
+        }
+
+        if (PvpJudge == PvpJudgeState.Disabled) return false;
+
+        if (!battalionTableTried)
+        {
+            battalionTableTried = true;
+            battalionTable = BattalionTable.TryLoad(out battalionTableError);
+        }
+
+        var self = ((CSCharacter*)myAddress)->CharacterData.Battalion;
+        string? reason = null;
+        if (battalionTable == null)
+            reason = battalionTableError;
+        else if (battalionTable.Hostile(self, self) == null)
+            reason = $"自己的 Battalion 值 {self} 不在表裡";
+
+        if (reason != null)
+        {
+            PvpJudge = PvpJudgeState.Disabled;
+            PvpJudgeReason = reason;
+            lastEnemyDistance.Clear();
+            Svc.Log.Information(
+                $"[TataruPraise] 判不出敵我，本場 PvP 警示停用（territory {territory}）：{reason}。"
+                + "「被大量敵人標記」「敵人從後面來」這一場都不會響，下一場再重判。");
+            return false;
+        }
+
+        if (PvpJudge == PvpJudgeState.NotChecked)
+        {
+            PvpJudge = PvpJudgeState.Ok;
+            Svc.Log.Information(
+                $"[TataruPraise] PvP 警示：本場（territory {territory}）用遊戲 Battalion 表判敵我（自己 {self}），與敵對旗標取聯集。");
+        }
+
+        selfBattalion = self;
+        return true;
     }
 
     /// <summary>
@@ -613,9 +700,9 @@ public sealed class TriggerWatcher : IDisposable
     /// <remarks>
     /// 🔴 兩條線<b>共用同一次掃描</b>：物件表最多 200 格，每 250ms 掃兩次沒有必要。
     /// <para>
-    /// 敵對判定＝<see cref="Dalamud.Game.ClientState.Objects.Enums.StatusFlags.Hostile"/>
-    /// （Dalamud 由 <c>Character.IsHostile</c> 轉出來的）。⚠️ 這個旗標在台服 PvP 裡對敵方玩家是不是
-    /// 一定會亮，<b>離線證不了</b>——證不了的後果是「這兩條線不觸發」，不是崩潰。
+    /// 敵對判定＝遊戲 Battalion 表判自己對他敵對，或 <see cref="Dalamud.Game.ClientState.Objects.Enums.StatusFlags.Hostile"/> 亮（聯集）。
+    /// Battalion 判敵我與 TCToolbox FrontlineBirdsEye 同源，改一邊要 grep 另一邊（符號 CharacterData.Battalion、LooksLikeFrontline）。
+    /// 🔴 每個玩家的位址只在這一圈裡取、是 0 就跳過，只抄純量；不跨輪保存位址或包裝。
     /// </para>
     /// <para>
     /// 「從背後接近」＝三個條件同時成立：①在背後：以我的 <c>Rotation</c> 為前方，前方向量 <c>(sin r, cos r)</c> 與
@@ -624,14 +711,19 @@ public sealed class TriggerWatcher : IDisposable
     /// 上一輪沒看過這個 id 就<b>不算</b>——剛進視野的第一輪沒有比較基準。
     /// </para>
     /// </remarks>
-    private void PollHostilePlayers(ulong myId, Vector3 myPosition, float myRotation)
+    private unsafe void PollHostilePlayers(ulong myId, byte selfBattalion, Vector3 myPosition, float myRotation)
     {
+        var table = battalionTable;
+        if (table == null) return;
+
         var forwardX = MathF.Sin(myRotation);
         var forwardZ = MathF.Cos(myRotation);
 
         var range = Math.Clamp(config.EnemyBehindRange, 1f, 50f);
         var markedCount = 0;
         var behindCount = 0;
+        var firstBehindAngle = -1f;
+        var firstBehindDistance = 0f;
 
         enemyDistanceScratch.Clear();
 
@@ -640,9 +732,16 @@ public sealed class TriggerWatcher : IDisposable
             // 🔴 obj 只在這一圈裡用，絕不留到下一幀。
             if (obj is not IPlayerCharacter player) continue;
 
+            var address = player.Address;
+            if (address == nint.Zero) continue;
+
             var id = player.GameObjectId;
             if (id == myId) continue;
-            if ((player.StatusFlags & StatusFlags.Hostile) == 0) continue;
+
+            var battalion = ((CSCharacter*)address)->CharacterData.Battalion;
+            var hostile = table.Hostile(selfBattalion, battalion) == true
+                          || (player.StatusFlags & StatusFlags.Hostile) != 0;
+            if (!hostile) continue;
 
             if (player.TargetObjectId == myId) markedCount++;
 
@@ -660,19 +759,31 @@ public sealed class TriggerWatcher : IDisposable
             if (distance >= previous - 0.05f) continue;
 
             behindCount++;
+            if (firstBehindAngle < 0f && distance > 0f)
+            {
+                var cos = Math.Clamp(((dx * forwardX) + (dz * forwardZ)) / distance, -1f, 1f);
+                firstBehindAngle = MathF.Acos(cos) * (180f / MathF.PI);
+                firstBehindDistance = distance;
+            }
         }
 
         lastEnemyDistance.Clear();
         foreach (var (id, distance) in enemyDistanceScratch) lastEnemyDistance[id] = distance;
 
+        if (!behindAngleLogged && firstBehindAngle >= 0f)
+        {
+            behindAngleLogged = true;
+            Svc.Log.Information(
+                $"[TataruPraise] 敵人從後面來：這次載入第一位判成「從背後接近」的敵對玩家，與我正前方夾角 {firstBehindAngle:F0} 度"
+                + $"（大於 90 度才算背後）、距離 {firstBehindDistance:F1} 碼。他其實在前方的話，代表前方向量反了。這行每次載入只記一次。");
+        }
+
+        // 警示行只在真的出聲（冷卻通過）時印：條件持續期間每 250 ms 都會走到這裡。
         if (config.TriggerMarkedByMany)
         {
             var need = Math.Max(1, config.MarkedByManyCount);
-            if (markedCount >= need)
-            {
+            if (markedCount >= need && service.TryTrigger(PraiseCategory.MarkedByMany, 100))
                 Svc.Log.Information($"[TataruPraise] 警示：{markedCount} 個敵對玩家鎖定我（門檻 {need}）。");
-                service.TryTrigger(PraiseCategory.MarkedByMany, 100);
-            }
         }
 
         if (!config.TriggerEnemyBehind) return;
@@ -680,9 +791,11 @@ public sealed class TriggerWatcher : IDisposable
         var behindNeed = Math.Max(1, config.EnemyBehindCount);
         if (behindCount < behindNeed) return;
 
-        Svc.Log.Information(
-            $"[TataruPraise] 警示：{behindCount} 個敵對玩家從背後接近（門檻 {behindNeed}、{range:F0} 碼內）。");
-        service.TryTrigger(PraiseCategory.EnemyBehind, 100);
+        if (service.TryTrigger(PraiseCategory.EnemyBehind, 100))
+        {
+            Svc.Log.Information(
+                $"[TataruPraise] 警示：{behindCount} 個敵對玩家從背後接近（門檻 {behindNeed}、{range:F0} 碼內）。");
+        }
     }
 
     /// <summary>

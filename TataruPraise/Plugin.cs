@@ -26,6 +26,9 @@ public sealed class Plugin : IDalamudPlugin
 
     private readonly ConfigWindow configWindow;
     private readonly TriggerWatcher triggers;
+
+    /// <summary>內建觸發線（設定視窗讀 PvP 敵我判定狀態）。</summary>
+    public TriggerWatcher Triggers => triggers;
     private readonly ReadyCheckTrigger readyCheck;
     private readonly DtrDisplay dtr;
     private readonly IpcProvider ipc;
