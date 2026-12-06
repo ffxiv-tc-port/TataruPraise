@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -122,6 +123,68 @@ public sealed class PoolJobs : IDisposable
         if (string.IsNullOrWhiteSpace(category)) return false;
 
         return Start($"合成「{PraiseCategory.DisplayName(category)}」", category, token => SynthesizeCategoryAsync(category, token));
+    }
+
+    /// <summary>合成 Speak 登記簿裡的一句（設定視窗那一列的「合成」；已有語音也重做）。</summary>
+    public bool StartSynthesizeSpeakLine(string text)
+    {
+        if (IsRunning) return false;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        return Start("合成別的插件要念的句子", string.Empty, async token =>
+        {
+            var (ok, _, error) = await SynthesizeTextsAsync([text], token).ConfigureAwait(false);
+            if (error != null) return $"合成「{text}」：{error}";
+            return ok > 0 ? $"合成「{text}」：成功。" : $"合成「{text}」：失敗（橋接連不上或聲線沒設定，詳見記錄檔）。";
+        });
+    }
+
+    /// <summary>
+    /// 全部重新合成：池裡每一句＋Speak 登記簿，已有語音的也用現在的聲線重做（換聲線之後用）。
+    /// </summary>
+    /// <remarks>一句合成失敗時舊檔留著（先寫暫存檔，成功才換名），所以不會變成沒聲音。</remarks>
+    public bool StartResynthesizeAll()
+    {
+        if (IsRunning) return false;
+
+        return Start("全部重新合成", string.Empty, async token =>
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var texts = new List<string>();
+            foreach (var text in pool.Snapshot().Select(item => item.Text).Concat(pool.SpeakLines()))
+            {
+                if (seen.Add(text)) texts.Add(text);
+            }
+
+            if (texts.Count == 0) return "全部重新合成：池裡一句都沒有，沒有要做的事。";
+
+            var (ok, failed, error) = await SynthesizeTextsAsync(texts, token).ConfigureAwait(false);
+            if (error != null) return $"全部重新合成：{error}";
+
+            var result = $"全部重新合成（聲線 {config.VoiceId}）：成功 {ok} 句";
+            if (failed > 0)
+                result += $"，失敗 {failed} 句（那幾句保留舊語音；橋接連不上或聲線沒設定，詳見記錄檔）";
+            return result + "。";
+        });
+    }
+
+    /// <summary>
+    /// 匯入分享的 zip（背景跑、整批只存一次 pool.json）；跑完把結果交給 <paramref name="onDone"/>（背景執行緒上呼叫）。
+    /// </summary>
+    /// <remarks>走 <see cref="Start"/> 是為了跟預合成、重置等共用同一把互斥：匯入也會整份重寫 pool.json。</remarks>
+    public bool StartImport(string zipPath, Action<string, bool> onDone)
+    {
+        if (IsRunning) return false;
+
+        return Start("匯入誇獎池", string.Empty, _ =>
+        {
+            var result = pool.ImportFrom(zipPath);
+            var message = result is { } ok
+                ? $"匯入完成：新增 {ok.AddedLines} 句、{ok.AddedFiles} 個音檔（{ok.SkippedLines} 句本來就有，已跳過）。"
+                : "匯入失敗，請確認路徑正確、檔案是本插件匯出的格式，詳見 /xllog。";
+            onDone(message, result == null);
+            return Task.FromResult(message);
+        });
     }
 
     /// <summary>
@@ -359,18 +422,24 @@ public sealed class PoolJobs : IDisposable
     private async Task<string> PrecacheAudioAsync(CancellationToken token)
     {
         var all = pool.Snapshot();
+        var speakLines = pool.SpeakLines();
 
         // 同一句話可以同時掛在兩個情境底下，而快取檔名是句子的雜湊——去重之後才不會白合成兩次。
+        // 別的插件用 Speak 念過的句子（登記簿）也一起合成，之後就不必在遊戲中即時合成。
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var pending = new List<string>();
-        foreach (var item in all)
+        foreach (var text in all.Select(item => item.Text).Concat(speakLines))
         {
-            if (!seen.Add(item.Text)) continue;
-            if (!File.Exists(pool.CachePathFor(item.Text))) pending.Add(item.Text);
+            if (!seen.Add(text)) continue;
+            if (!File.Exists(pool.CachePathFor(text))) pending.Add(text);
         }
 
         if (pending.Count == 0)
-            return $"預合成語音快取：池裡 {all.Count} 句全部都已經有語音了，沒有要做的事。";
+        {
+            return $"預合成語音快取：池裡 {all.Count} 句"
+                   + (speakLines.Count > 0 ? $"與別的插件要念的 {speakLines.Count} 句" : string.Empty)
+                   + "全部都已經有語音了，沒有要做的事。";
+        }
 
         var (ok, failed, error) = await SynthesizeTextsAsync(pending, token).ConfigureAwait(false);
         if (error != null) return $"預合成語音快取：{error}";
@@ -432,44 +501,35 @@ public sealed class PoolJobs : IDisposable
         var voice = config.VoiceId;
         var ok = 0;
         var failed = 0;
-        var marked = false;
 
-        // pool.json 是整份重寫：整批只在結束（含取消）時存一次，不每句重寫一次。
-        try
+        // 不寫 pool.json：有沒有語音只看快取檔在不在。已存在的檔整檔換掉（全部重新合成走這裡）。
+        for (var i = 0; i < pending.Count; i++)
         {
-            for (var i = 0; i < pending.Count; i++)
+            token.ThrowIfCancellationRequested();
+            progress = $"{i + 1}/{pending.Count}";
+
+            var text = pending[i];
+
+            var wav = await TtsBridge.SynthesizeAsync(host, voice, text, 60, apiKey, token).ConfigureAwait(false);
+            if (wav == null)
             {
-                token.ThrowIfCancellationRequested();
-                progress = $"{i + 1}/{pending.Count}";
-
-                var text = pending[i];
-
-                var wav = await TtsBridge.SynthesizeAsync(host, voice, text, 60, apiKey).ConfigureAwait(false);
-                if (wav == null)
-                {
-                    failed++;
-                    continue;
-                }
-
-                try
-                {
-                    var path = pool.CachePathFor(text);
-                    var tmp = path + ".tmp";
-                    await File.WriteAllBytesAsync(tmp, wav, token).ConfigureAwait(false);
-                    File.Move(tmp, path, overwrite: true);
-                    marked |= pool.MarkCachedWav(text, "cache/" + PraisePool.CacheFileName(text));
-                    ok++;
-                }
-                catch (Exception ex)
-                {
-                    failed++;
-                    Svc.Log.Information($"[TataruPraise] 寫入語音快取失敗：{ex.Message}");
-                }
+                failed++;
+                continue;
             }
-        }
-        finally
-        {
-            if (marked) pool.Save();
+
+            try
+            {
+                var path = pool.CachePathFor(text);
+                var tmp = path + ".tmp";
+                await File.WriteAllBytesAsync(tmp, wav, CancellationToken.None).ConfigureAwait(false);
+                File.Move(tmp, path, overwrite: true);
+                ok++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Svc.Log.Information($"[TataruPraise] 寫入語音快取失敗：{ex.Message}");
+            }
         }
 
         return (ok, failed, null);

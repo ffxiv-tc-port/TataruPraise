@@ -14,12 +14,13 @@ using System.Text.Json.Serialization;
 namespace TataruPraise.Core;
 
 /// <summary>pool.json 裡的一句誇獎。</summary>
+/// <remarks>
+/// 舊版檔裡每句還有 <c>wav</c> 欄位：讀檔照收（不認得的鍵略過）、不再寫。
+/// 有沒有語音一律看 <see cref="PraisePool.CachePathFor"/> 那個檔在不在。
+/// </remarks>
 public sealed class PraiseLine
 {
     [JsonPropertyName("text")] public string Text { get; set; } = string.Empty;
-
-    /// <summary>相對於外掛設定資料夾的語音快取路徑，例如 <c>cache/9f3a1c….wav</c>；還沒合成就是空字串。</summary>
-    [JsonPropertyName("wav")] public string Wav { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -68,15 +69,34 @@ public sealed class PraisePool
     private readonly string dataDir;
     private readonly string poolPath;
     private readonly string cacheDir;
+    private readonly string speakLinesPath;
 
     private Dictionary<string, List<PraiseLine>> pool = [];
+
+    // 契約：所有寫檔（pool.json、speak-lines.json）都在這把鎖內做完「序列化＋寫 tmp＋換名」。
+    // 鎖序固定 saveGate → gate；持有 gate 時不呼叫 Save。
+    private readonly object saveGate = new();
+
+    // 插件卸載後殘留的背景工作不准再寫檔，否則舊實例的池會蓋掉新實例剛存的檔。
+    private volatile bool disposed;
+
+    /// <summary>Speak 登記簿上限：IPC 可以傳任意句子，不設上限檔案會無界長大。</summary>
+    public const int SpeakLineLimit = 64;
+
+    // 別的插件用 IPC Speak 念過、當時還沒有語音的句子（受 gate 保護）。
+    private readonly List<string> speakLines = [];
+    private bool speakFullLogged;
 
     public PraisePool()
     {
         dataDir = Svc.PluginInterface.GetPluginConfigDirectory();
         poolPath = Path.Combine(dataDir, "pool.json");
         cacheDir = Path.Combine(dataDir, "cache");
+        speakLinesPath = Path.Combine(dataDir, "speak-lines.json");
     }
+
+    /// <summary>插件卸載時呼叫；之後所有存檔都直接略過。</summary>
+    public void MarkDisposed() => disposed = true;
 
     public string PoolPath => poolPath;
 
@@ -117,6 +137,7 @@ public sealed class PraisePool
                 // ReadAllText 會剝掉 BOM：手動編輯過的檔常常帶 BOM，JsonSerializer 對 BOM 會直接擲例外。
                 var json = File.ReadAllText(poolPath, Encoding.UTF8);
                 loaded = JsonSerializer.Deserialize<Dictionary<string, List<PraiseLine>>>(json, JsonOpts);
+                NormalizeLoaded(loaded);
             }
         }
         catch (Exception ex)
@@ -124,6 +145,8 @@ public sealed class PraisePool
             Svc.Log.Information($"[TataruPraise] 讀取誇獎池失敗，改用空池：{ex.Message}");
             keepOriginal = !TryBackupUnreadable();
         }
+
+        LoadSpeakLines();
 
         var seededKeys = new List<string>();
         var seededLines = 0;
@@ -160,6 +183,66 @@ public sealed class PraisePool
             + $"（共 {seededLines} 句內建句）。這些句子還沒有語音，要按一次「合成」。");
     }
 
+    /// <summary>
+    /// 合法 JSON 但含 null 的 pool.json（手改檔）：null 清單→空清單、去掉 null 元素與文字空白的句子。
+    /// </summary>
+    /// <remarks>System.Text.Json 照收這些 null 不擲例外，留著會讓後面任何一個讀池的地方擲例外＝插件載入失敗。</remarks>
+    private static void NormalizeLoaded(Dictionary<string, List<PraiseLine>>? loaded)
+    {
+        if (loaded == null) return;
+
+        var nullLists = 0;
+        var droppedLines = 0;
+        foreach (var key in loaded.Keys.ToList())
+        {
+            var list = loaded[key];
+            if (list == null)
+            {
+                loaded[key] = [];
+                nullLists++;
+                continue;
+            }
+
+            droppedLines += list.RemoveAll(line => line == null || string.IsNullOrWhiteSpace(line.Text));
+        }
+
+        if (nullLists + droppedLines == 0) return;
+
+        Svc.Log.Information(
+            $"[TataruPraise] pool.json 有空值，載入時已略過：{nullLists} 個情境的清單是 null（當成空的）、"
+            + $"{droppedLines} 句是空的或沒有文字（不載入）。下一次存檔會寫回整理後的內容。");
+    }
+
+    /// <summary>讀 Speak 登記簿；讀不到或壞掉就當成空的（只記一行，不擋載入）。</summary>
+    private void LoadSpeakLines()
+    {
+        List<string>? loaded = null;
+        try
+        {
+            if (File.Exists(speakLinesPath))
+                loaded = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(speakLinesPath, Encoding.UTF8), JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            Svc.Log.Information($"[TataruPraise] 讀取 speak-lines.json 失敗，當成空的：{ex.Message}");
+        }
+
+        lock (gate)
+        {
+            speakLines.Clear();
+            if (loaded == null) return;
+
+            foreach (var text in loaded)
+            {
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                var trimmed = text.Trim();
+                if (speakLines.Contains(trimmed)) continue;
+                if (speakLines.Count >= SpeakLineLimit) break;
+                speakLines.Add(trimmed);
+            }
+        }
+    }
+
     /// <summary>讀不懂的 pool.json 複製成 <c>pool.json.bad-時間戳</c>；回傳有沒有備份成功。</summary>
     private bool TryBackupUnreadable()
     {
@@ -177,26 +260,53 @@ public sealed class PraisePool
         }
     }
 
-    /// <summary>存檔。失敗只寫 Information，不擲例外。</summary>
+    /// <summary>存檔。失敗只寫 Information，不擲例外；卸載後不寫。</summary>
     public void Save()
     {
-        string json;
-        lock (gate)
+        lock (saveGate)
         {
-            json = JsonSerializer.Serialize(pool, JsonOpts);
-        }
+            if (disposed) return;
 
+            string json;
+            lock (gate)
+            {
+                json = JsonSerializer.Serialize(pool, JsonOpts);
+            }
+
+            WriteAtomically(poolPath, json, "誇獎池");
+        }
+    }
+
+    /// <summary>Speak 登記簿存檔（同一把存檔鎖）。</summary>
+    private void SaveSpeakLines()
+    {
+        lock (saveGate)
+        {
+            if (disposed) return;
+
+            string json;
+            lock (gate)
+            {
+                json = JsonSerializer.Serialize(speakLines, JsonOpts);
+            }
+
+            WriteAtomically(speakLinesPath, json, "speak-lines.json");
+        }
+    }
+
+    /// <summary>先寫暫存檔再換名：中途出錯不會把既有的檔截成 0 bytes。必須在持有 <see cref="saveGate"/> 時呼叫。</summary>
+    private void WriteAtomically(string path, string json, string label)
+    {
         try
         {
             Directory.CreateDirectory(dataDir);
-            // 先寫暫存檔再換名：中途出錯不會把既有的池截成 0 bytes。
-            var tmp = poolPath + ".tmp";
+            var tmp = path + ".tmp";
             File.WriteAllText(tmp, json, new UTF8Encoding(false));
-            File.Move(tmp, poolPath, overwrite: true);
+            File.Move(tmp, path, overwrite: true);
         }
         catch (Exception ex)
         {
-            Svc.Log.Information($"[TataruPraise] 寫入誇獎池失敗：{ex.Message}");
+            Svc.Log.Information($"[TataruPraise] 寫入{label}失敗：{ex.Message}");
         }
     }
 
@@ -247,6 +357,14 @@ public sealed class PraisePool
     /// </remarks>
     public int AddLines(string category, IEnumerable<string> texts, out int duplicates)
     {
+        var added = AddLinesNoSave(category, texts, out duplicates);
+        if (added > 0) Save();
+        return added;
+    }
+
+    /// <summary>同 <see cref="AddLines(string,System.Collections.Generic.IEnumerable{string},out int)"/> 但不存檔（整批匯入最後存一次）。</summary>
+    private int AddLinesNoSave(string category, IEnumerable<string> texts, out int duplicates)
+    {
         var added = 0;
         var skipped = 0;
         lock (gate)
@@ -276,7 +394,6 @@ public sealed class PraisePool
         }
 
         duplicates = skipped;
-        if (added > 0) Save();
         return added;
     }
 
@@ -285,8 +402,8 @@ public sealed class PraisePool
     /// <c>manifest.json</c>（情境 → 句子清單）＋ <c>cache/&lt;sha1&gt;.wav</c>。
     /// </summary>
     /// <remarks>
-    /// 🔴 判準是<b>句子在池裡有紀錄，而且雜湊出來的 wav 檔真的存在</b>——不看 <see cref="PraiseLine.Wav"/>
-    /// 那個字串欄位，跟 <see cref="PickCached"/> 選句時用的判準完全一致，
+    /// 🔴 判準是<b>句子在池裡有紀錄，而且雜湊出來的 wav 檔真的存在</b>，
+    /// 跟 <see cref="PickCached"/> 選句時用的判準完全一致，
     /// 這樣匯出的東西保證對方拿去用一定播得出來。
     /// <para>
     /// 📌 同一句話在多個情境重複用，雜湊檔名一樣，zip 裡只打包一份，不重複佔空間。
@@ -298,14 +415,17 @@ public sealed class PraisePool
     /// </returns>
     public (int Lines, int Files)? ExportSynthesized(string zipPath)
     {
-        Dictionary<string, List<string>> ready;
+        Dictionary<string, List<string>> all;
         lock (gate)
         {
-            ready = pool
-                .Select(kv => (kv.Key, Texts: kv.Value.Select(l => l.Text).Where(t => File.Exists(CachePathFor(t))).ToList()))
-                .Where(x => x.Texts.Count > 0)
-                .ToDictionary(x => x.Key, x => x.Texts);
+            all = pool.ToDictionary(kv => kv.Key, kv => kv.Value.Select(l => l.Text).ToList());
         }
+
+        // File.Exists 是磁碟 I/O，在鎖外做。
+        var ready = all
+            .Select(kv => (kv.Key, Texts: kv.Value.Where(t => File.Exists(CachePathFor(t))).ToList()))
+            .Where(x => x.Texts.Count > 0)
+            .ToDictionary(x => x.Key, x => x.Texts);
 
         if (ready.Count == 0)
         {
@@ -390,8 +510,10 @@ public sealed class PraisePool
             var addedFiles = 0;
             foreach (var texts in manifest.Values)
             {
+                if (texts == null) continue;
                 foreach (var text in texts)
                 {
+                    if (string.IsNullOrWhiteSpace(text)) continue;
                     var fileName = CacheFileName(text);
                     var destPath = Path.Combine(cacheDir, fileName);
                     if (File.Exists(destPath)) continue;
@@ -407,10 +529,12 @@ public sealed class PraisePool
             var skippedLines = 0;
             foreach (var (category, texts) in manifest)
             {
-                addedLines += AddLines(category, texts, out var duplicates);
+                if (texts == null) continue;
+                addedLines += AddLinesNoSave(category, texts, out var duplicates);
                 skippedLines += duplicates;
             }
 
+            if (addedLines > 0) Save();
             return (addedLines, addedFiles, skippedLines);
         }
         catch (Exception ex)
@@ -479,10 +603,7 @@ public sealed class PraisePool
                 }
             }
 
-            foreach (var list in pool.Values)
-            {
-                foreach (var line in list) remaining.Add(line.Text);
-            }
+            AddStillUsedLocked(remaining);
         }
 
         deletedWavs = 0;
@@ -511,32 +632,82 @@ public sealed class PraisePool
         return removedCount;
     }
 
-    /// <summary>把某句話的快取路徑寫回池裡，有改到就當場存檔。</summary>
-    public void SetCachedWav(string text, string relativePath)
+    /// <summary>
+    /// 刪 WAV 前用：把「還有人在用」的句子（整池＋Speak 登記簿）加進 <paramref name="into"/>。必須持有 <see cref="gate"/>。
+    /// </summary>
+    /// <remarks>
+    /// 🔴 登記簿要算進來：別的插件用 Speak 念的句子可能和池裡某句同字（AutoRetainer 的「注意！」＝「過場結束」那句），
+    /// 只看池會在使用者改掉那句時把別人的語音一起刪掉。
+    /// </remarks>
+    private void AddStillUsedLocked(HashSet<string> into)
     {
-        if (MarkCachedWav(text, relativePath)) Save();
+        foreach (var list in pool.Values)
+        {
+            foreach (var line in list) into.Add(line.Text);
+        }
+
+        foreach (var text in speakLines) into.Add(text);
     }
 
     /// <summary>
-    /// 只改記憶體裡的快取路徑、不存檔（批次合成在整批結束後 <see cref="Save"/> 一次）；回傳有沒有改到。
+    /// 記下一句別的插件用 IPC Speak 念、但還沒有語音的句子（之後「預合成全部」會一起合成）。
     /// </summary>
-    public bool MarkCachedWav(string text, string relativePath)
+    /// <returns>這次有沒有新記進去（已經有、空字串、或已滿都回 false）。</returns>
+    /// <remarks>跑在 IPC 呼叫端的執行緒上；寫檔走同一把存檔鎖。滿了不擠掉舊的，只記一次 log。</remarks>
+    public bool RememberSpeakLine(string text)
     {
-        var changed = false;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var trimmed = text.Trim();
+
+        var added = false;
+        var logFull = false;
         lock (gate)
         {
-            foreach (var list in pool.Values)
+            if (speakLines.Contains(trimmed)) return false;
+            if (speakLines.Count < SpeakLineLimit)
             {
-                foreach (var line in list)
-                {
-                    if (line.Text != text || line.Wav == relativePath) continue;
-                    line.Wav = relativePath;
-                    changed = true;
-                }
+                speakLines.Add(trimmed);
+                added = true;
+            }
+            else if (!speakFullLogged)
+            {
+                speakFullLogged = true;
+                logFull = true;
             }
         }
 
-        return changed;
+        if (logFull)
+        {
+            Svc.Log.Information(
+                $"[TataruPraise] Speak 登記簿已滿（{SpeakLineLimit} 句），之後新的句子不再記下（不會自動預合成）。"
+                + "可在設定視窗「短句」分頁的「別的插件要念的句子」移除用不到的。");
+        }
+
+        if (!added) return false;
+
+        SaveSpeakLines();
+        Svc.Log.Information($"[TataruPraise] 記下別的插件要念、還沒有語音的句子「{trimmed}」，下次「預合成全部」會一起合成。");
+        return true;
+    }
+
+    /// <summary>從 Speak 登記簿移除一句（語音快取保留：同一句可能還掛在池裡）。</summary>
+    public bool RemoveSpeakLine(string text)
+    {
+        bool removed;
+        lock (gate)
+        {
+            removed = speakLines.Remove(text);
+            if (removed) speakFullLogged = false;
+        }
+
+        if (removed) SaveSpeakLines();
+        return removed;
+    }
+
+    /// <summary>Speak 登記簿的快照。</summary>
+    public List<string> SpeakLines()
+    {
+        lock (gate) return [.. speakLines];
     }
 
     /// <summary>這個情境存在嗎（IPC 收到未知情境時要分得出「沒有這個鍵」與「有鍵但沒句子」）。</summary>
@@ -685,7 +856,7 @@ public sealed class PraisePool
     /// 要到那個情境播不出聲才會發現。
     /// </para>
     /// <para>
-    /// 📌 新句子如果<b>原本就在這個情境裡</b>，它的 <c>wav</c> 欄位會留著，不必重新合成。
+    /// 📌 新句子以前合成過（快取檔名是句子雜湊）就直接有語音，不必重新合成。
     /// </para>
     /// </remarks>
     /// <param name="deletedWavs">實際刪掉幾個 WAV 檔。</param>
@@ -719,26 +890,18 @@ public sealed class PraisePool
             if (list.Count == 1 && string.Equals(list[0].Text, trimmed, StringComparison.Ordinal))
                 return false;
 
-            string? keptWav = null;
             foreach (var line in list)
             {
-                if (string.Equals(line.Text, trimmed, StringComparison.Ordinal))
-                {
-                    keptWav = line.Wav;
-                    continue;
-                }
+                if (string.Equals(line.Text, trimmed, StringComparison.Ordinal)) continue;
 
                 removedTexts.Add(line.Text);
                 removedCount++;
             }
 
             list.Clear();
-            list.Add(new PraiseLine { Text = trimmed, Wav = keptWav ?? string.Empty });
+            list.Add(new PraiseLine { Text = trimmed });
 
-            foreach (var other in pool.Values)
-            {
-                foreach (var line in other) remaining.Add(line.Text);
-            }
+            AddStillUsedLocked(remaining);
         }
 
         Save();
@@ -801,6 +964,7 @@ public sealed class PraisePool
         error = null;
 
         // ① 先抄下「重置前有哪些句子」——等一下就照這份清單刪 WAV，不掃目錄。
+        //    Speak 登記簿不跟著重置，它的句子不刪語音。
         var oldTexts = new HashSet<string>(StringComparer.Ordinal);
         var oldCount = 0;
         lock (gate)
@@ -813,6 +977,8 @@ public sealed class PraisePool
                     oldTexts.Add(line.Text);
                 }
             }
+
+            foreach (var text in speakLines) oldTexts.Remove(text);
         }
 
         // ② 備份。失敗就直接放棄，不進第三步。

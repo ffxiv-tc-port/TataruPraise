@@ -481,10 +481,12 @@ public sealed class TriggerWatcher : IDisposable
             return;
         }
 
-        if (!service.TryTrigger(PraiseCategory.Login)) return;
-
-        config.LastLoginPraiseDate = today;
-        config.Save();
+        // 「真的出聲」＝播出來那一刻：排進待播槽又被通知擠掉的那天不算誇過。
+        service.TryTrigger(PraiseCategory.Login, onSpoken: () =>
+        {
+            config.LastLoginPraiseDate = today;
+            config.Save();
+        });
     }
 
     private void OnLogout(int type, int code)

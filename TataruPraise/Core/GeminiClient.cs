@@ -153,7 +153,8 @@ public static class GeminiClient
     };
 
     /// <summary>
-    /// 針對一個情境批量生句。失敗（含金鑰錯、額度用完、重試完還是失敗）回空清單，只寫 Information。
+    /// 針對一個情境批量生句。失敗（含金鑰錯、額度用完、重試完還是失敗）回空清單，只寫 Information；
+    /// 使用者取消（<paramref name="token"/>）擲 <see cref="OperationCanceledException"/>，讓呼叫端顯示「已取消」。
     /// </summary>
     /// <remarks>
     /// 🔴 <c>429</c>（額度）與 <c>503</c>（過載）走<b>指數退避，最多重試 3 次</b>（4、8、16 秒）。
@@ -193,7 +194,9 @@ public static class GeminiClient
         };
 
         var json = JsonSerializer.Serialize(body, JsonOpts);
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
+        // 金鑰走 x-goog-api-key 標頭，不放進 URL：URL 會出現在例外訊息、代理與記錄裡。
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+        var key = apiKey.Trim();
 
         const int maxRetries = 3;
         var delaySeconds = 4;
@@ -204,8 +207,12 @@ public static class GeminiClient
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 cts.CancelAfter(TimeSpan.FromSeconds(60));
-                using var content = new StringContent(json, Encoding.UTF8, "application/json");
-                using var response = await Http.PostAsync(url, content, cts.Token).ConfigureAwait(false);
+                using var request = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                };
+                request.Headers.Add("x-goog-api-key", key);
+                using var response = await Http.SendAsync(request, cts.Token).ConfigureAwait(false);
 
                 if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 {
@@ -225,7 +232,7 @@ public static class GeminiClient
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    // 🔴 這裡刻意只印狀態碼，不印 url（url 裡帶著金鑰）。
+                    // 只印狀態碼與模型名，不印回應內容。
                     Svc.Log.Information(
                         $"[TataruPraise] Gemini 失敗：HTTP {(int)response.StatusCode}（模型 {model}，情境：{category}）。"
                         + "400 多半是金鑰不對，404 多半是這個模型對新金鑰已停用。");
@@ -243,7 +250,7 @@ public static class GeminiClient
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                return [];
+                throw;
             }
             catch (Exception ex)
             {

@@ -115,6 +115,19 @@ public sealed class Plugin : IDalamudPlugin
             + $"組隊邀請「{TriggerWatcher.PartyInviteAddon}」、交易請求「{TriggerWatcher.TradeAddon}」"
             + "（每 250ms 輪詢可見性、取上升緣；名字對不上就是靜默不響，不會有錯誤訊息）。");
 
+        var speakLines = Pool.SpeakLines();
+        if (speakLines.Count > 0)
+        {
+            var speakCached = 0;
+            foreach (var text in speakLines)
+            {
+                if (System.IO.File.Exists(Pool.CachePathFor(text))) speakCached++;
+            }
+
+            Svc.Log.Information(
+                $"[TataruPraise] 啟動：別的插件要念的句子（Speak 登記簿）{speakLines.Count} 句、其中 {speakCached} 句已有語音。");
+        }
+
         if (total > 0 && cached == 0)
         {
             Svc.Log.Information(
@@ -170,6 +183,7 @@ public sealed class Plugin : IDalamudPlugin
         dtr.Dispose();
         ipc.Dispose();
         Jobs.Dispose();
+        Pool.MarkDisposed();
         Service.Dispose();
     }
 }

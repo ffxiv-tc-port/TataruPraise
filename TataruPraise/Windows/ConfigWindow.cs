@@ -169,8 +169,10 @@ public sealed class ConfigWindow : Window
     /// <summary>上一次匯出是「沒有任何已合成的句子」（不是錯誤，用灰字）。</summary>
     private bool exportResultIsEmpty;
     private string importPath = string.Empty;
-    private string importResultMessage = string.Empty;
-    private bool importResultIsError;
+
+    // 匯入在背景工作上跑，這兩個由背景執行緒寫、UI 讀（讀到上一瞬間的值無妨）。
+    private volatile string importResultMessage = string.Empty;
+    private volatile bool importResultIsError;
 
     public ConfigWindow(Plugin plugin) : base("塔塔露誇獎###TataruPraiseConfig")
     {
@@ -686,7 +688,7 @@ public sealed class ConfigWindow : Window
     {
         ImGui.Spacing();
 
-        var host = Config.TtsHost;
+        var host = Config.TtsHost ?? string.Empty;
         ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("橋接位址##ttsHost", ref host, 256))
         {
@@ -699,7 +701,7 @@ public sealed class ConfigWindow : Window
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(TtsHostTooltip);
 
-        var apiKey = Config.TtsApiKey;
+        var apiKey = Config.TtsApiKey ?? string.Empty;
         ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("API Key##ttsApiKey", ref apiKey, 256, ImGuiInputTextFlags.Password))
         {
@@ -742,6 +744,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.Spacing();
         DrawVoicePicker();
+        DrawResynthesizeRow();
 
         ImGui.Spacing();
         var volume = Config.Volume;
@@ -770,6 +773,148 @@ public sealed class ConfigWindow : Window
         }
     }
 
+    /// <summary>記下「這次開視窗後換過聲線」：換回原本的就當沒換。</summary>
+    private void NoteVoiceChange(string? from, string to)
+    {
+        voiceChangedFrom ??= from ?? string.Empty;
+        if (string.Equals(voiceChangedFrom, to, StringComparison.Ordinal)) voiceChangedFrom = null;
+    }
+
+    /// <summary>
+    /// 換聲線後的提示＋「全部重新合成」。
+    /// </summary>
+    /// <remarks>
+    /// 快取檔名只看句子不看聲線（刻意不改：改了既有語音全部失效），所以換聲線之後既有語音仍是舊聲線，
+    /// 這件事要畫在列上；重新合成要兩段式確認（會蓋掉全部舊語音、跑很久）。
+    /// </remarks>
+    private void DrawResynthesizeRow()
+    {
+        if (voiceChangedFrom != null)
+        {
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
+            ImGui.TextColored(
+                ColorUnknown,
+                $"已經合成好的語音仍是換之前的聲線「{voiceChangedFrom}」念的，新聲線只用在之後合成的句子；"
+                + $"要全部換成「{Config.VoiceId}」，按下面的「全部重新合成」。");
+            ImGui.PopTextWrapPos();
+        }
+
+        var running = plugin.Jobs.IsRunning;
+        ImGui.BeginDisabled(running);
+        if (!resynthPending)
+        {
+            if (ImGui.Button("全部重新合成##resynth"))
+                resynthPending = true;
+
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            {
+                using var fullAlpha = ImRaii.PushStyle(ImGuiStyleVar.Alpha, 1f);
+                ImGui.SetTooltip(
+                    "池裡每一句（含別的插件要念的句子）都用現在的聲線重新合成，蓋掉既有語音。換聲線之後用。\n"
+                    + "某一句合成失敗時那一句保留舊語音。可能要跑好幾分鐘，進度在「短句」分頁「預合成全部」那一排。\n"
+                    + "按下去之後還會再確認一次。");
+            }
+        }
+        else
+        {
+            ImGui.TextColored(ColorBad, $"再按一次確認：全部語音用聲線「{Config.VoiceId}」重新合成，蓋掉既有語音。");
+            if (ImGui.Button("確定重新合成##resynthConfirm"))
+            {
+                if (plugin.Jobs.StartResynthesizeAll()) voiceChangedFrom = null;
+                resynthPending = false;
+            }
+
+            ImGui.SameLine();
+            if (ImGui.Button("先不要##resynthCancel"))
+                resynthPending = false;
+        }
+
+        ImGui.EndDisabled();
+
+        if (running)
+        {
+            var progress = plugin.Jobs.Progress;
+            ImGui.TextColored(ColorUnknown, $"{plugin.Jobs.JobName}　進行中 {progress}");
+        }
+    }
+
+    /// <summary>
+    /// 別的插件用 IPC Speak 念過、當時還沒有語音的句子（Speak 登記簿）。
+    /// </summary>
+    /// <remarks>預設收起；句數與「幾句沒有語音」寫在標題上，收著也看得到。</remarks>
+    private void DrawSpeakLines()
+    {
+        var count = speakLineStats.Count;
+        var missing = 0;
+        foreach (var (_, cached) in speakLineStats)
+        {
+            if (!cached) missing++;
+        }
+
+        var header = missing > 0
+            ? $"別的插件要念的句子（{count} 句，{missing} 句還沒有語音）###speakLines"
+            : $"別的插件要念的句子（{count} 句）###speakLines";
+        var open = ImGui.CollapsingHeader(header);
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(
+                "別的插件（例如 AutoRetainer、TCToolbox）用 IPC Speak 指定要念、而且當時還沒有語音的句子，會記在這裡。\n"
+                + $"「預合成全部」會一起合成；之後念到就直接播，不必在遊戲中即時連橋接。最多記 {PraisePool.SpeakLineLimit} 句。\n"
+                + "這些句子的語音不會因為你改短句、移除超長句或重置池而被刪掉。");
+        }
+
+        if (!open) return;
+
+        if (count == 0)
+        {
+            ImGui.TextDisabled("目前沒有。別的插件用 Speak 念一句還沒有語音的話，就會記在這裡。");
+            return;
+        }
+
+        if (!ImGui.BeginTable("##speakLines", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg))
+            return;
+
+        ImGui.TableSetupColumn("句子");
+        ImGui.TableSetupColumn("語音");
+        ImGui.TableSetupColumn("合成");
+        ImGui.TableSetupColumn("移除");
+        ImGui.TableHeadersRow();
+
+        var running = plugin.Jobs.IsRunning;
+        for (var i = 0; i < speakLineStats.Count; i++)
+        {
+            var (text, cached) = speakLineStats[i];
+            ImGui.TableNextRow();
+
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(text);
+
+            ImGui.TableNextColumn();
+            ImGui.TextColored(cached ? ColorOk : ColorBad, cached ? "有" : "無");
+
+            ImGui.TableNextColumn();
+            ImGui.BeginDisabled(running);
+            if (ImGui.Button($"合成##speakSyn-{i}"))
+                plugin.Jobs.StartSynthesizeSpeakLine(text);
+            ImGui.EndDisabled();
+
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(cached ? "用現在的聲線重新合成這一句（蓋掉舊語音）。" : "把這一句送去橋接合成。");
+
+            ImGui.TableNextColumn();
+            if (ImGui.Button($"移除##speakDel-{i}"))
+            {
+                plugin.Pool.RemoveSpeakLine(text);
+                statsRefreshedUtc = DateTime.MinValue;
+            }
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("從清單拿掉（語音檔留著）。別的插件下次又念這一句而且沒有語音時，會再記回來。");
+        }
+
+        ImGui.EndTable();
+    }
+
     private void DrawVoicePicker()
     {
         var current = Config.VoiceId;
@@ -785,6 +930,7 @@ public sealed class ConfigWindow : Window
                     var label = speaker.Name.Length > 0 && speaker.Name != id ? $"{speaker.Name}（{id}）" : id;
                     if (ImGui.Selectable($"{label}##voice-{id}", id == current))
                     {
+                        NoteVoiceChange(current, id);
                         Config.VoiceId = id;
                         Config.Save();
                     }
@@ -797,10 +943,11 @@ public sealed class ConfigWindow : Window
         }
 
         // 沒有清單就退成手填，並且在列上寫清楚「這是沒查到，不是只有這一個」。
-        var voice = current;
+        var voice = current ?? string.Empty;
         ImGui.SetNextItemWidth(UiScale.Px(300f));
         if (ImGui.InputText("聲線##voiceManual", ref voice, 64))
         {
+            NoteVoiceChange(current, voice);
             Config.VoiceId = voice;
             textFieldDirty = true;
         }
@@ -834,6 +981,9 @@ public sealed class ConfigWindow : Window
 
         ImGui.Spacing();
         DrawResetPool();
+
+        ImGui.Spacing();
+        DrawSpeakLines();
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -939,16 +1089,27 @@ public sealed class ConfigWindow : Window
 
         ImGui.SameLine();
         var canImport = importPath.Trim().Length > 0;
-        ImGui.BeginDisabled(!canImport);
+        var importBlocked = !canImport || plugin.Jobs.IsRunning;
+        ImGui.BeginDisabled(importBlocked);
         if (ImGui.Button("匯入##importPool"))
         {
-            var result = plugin.Pool.ImportFrom(importPath.Trim());
-            importResultIsError = result == null;
-            importResultMessage = result is { } ok
-                ? $"匯入完成：新增 {ok.AddedLines} 句、{ok.AddedFiles} 個音檔（{ok.SkippedLines} 句本來就有，已跳過）。"
-                : "匯入失敗，請確認路徑正確、檔案是本插件匯出的格式，詳見 /xllog。";
+            // 背景跑、跟預合成等工作互斥（匯入也會整份重寫 pool.json）；結果由背景執行緒寫回這兩個欄位。
+            importResultIsError = false;
+            importResultMessage = "匯入中…";
+            if (!plugin.Jobs.StartImport(importPath.Trim(), (message, isError) =>
+                {
+                    importResultIsError = isError;
+                    importResultMessage = message;
+                }))
+            {
+                importResultIsError = true;
+                importResultMessage = "有工作正在跑，這次沒有匯入。等它跑完再按一次。";
+            }
         }
         ImGui.EndDisabled();
+
+        if (importBlocked && canImport && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("有工作正在跑（預合成、生成、重置…），跑完才能匯入：匯入也會改寫 pool.json。");
 
         if (importResultMessage.Length > 0)
         {
@@ -986,6 +1147,15 @@ public sealed class ConfigWindow : Window
 
     /// <summary>整池已經有 WAV 的句數。</summary>
     private int poolCachedLines;
+
+    /// <summary>Speak 登記簿與各句有沒有語音（跟著統計一起每秒重算）。</summary>
+    private readonly List<(string Text, bool Cached)> speakLineStats = [];
+
+    /// <summary>這次開視窗後換過聲線：換之前的聲線（null＝沒換過）。</summary>
+    private string? voiceChangedFrom;
+
+    /// <summary>「全部重新合成」按過第一下了嗎（第二下才真的跑）。</summary>
+    private bool resynthPending;
 
     /// <summary>「新增情境」輸入框的內容。</summary>
     private string newCategoryName = string.Empty;
@@ -1084,6 +1254,10 @@ public sealed class ConfigWindow : Window
             poolTotalLines += total;
             poolCachedLines += cached;
         }
+
+        speakLineStats.Clear();
+        foreach (var text in plugin.Pool.SpeakLines())
+            speakLineStats.Add((text, File.Exists(plugin.Pool.CachePathFor(text))));
 
         // 🔴 逐情境問上限：通知情境有自己的（較短的）上限，
         //    拿全域上限量整池會讓「有 N 句超長」跟按下去實際刪的數量對不上。
@@ -1822,6 +1996,9 @@ public sealed class ConfigWindow : Window
         var (hintMin, hintMax) = PraiseText.LengthHint(effectiveMin, effective);
         ImGui.TextColored(ColorUnknown, $"生成時會跟模型要 {hintMin}～{hintMax} 字，超過 {effective} 字的直接丟掉。");
 
+        // 背景生成會讀這三個設定字典（沒有鎖），所以工作跑的時候不准存。
+        var running = plugin.Jobs.IsRunning;
+        ImGui.BeginDisabled(running);
         if (ImGui.Button("儲存##editSave"))
         {
             Config.SetDescription(category, editingDescription);
@@ -1830,6 +2007,10 @@ public sealed class ConfigWindow : Window
             editingCategory = string.Empty;
             statsRefreshedUtc = DateTime.MinValue;
         }
+
+        ImGui.EndDisabled();
+        if (running && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("有工作正在跑（生成、合成…），跑完才能儲存。草稿會留著。");
 
         ImGui.SameLine();
         if (ImGui.Button("取消##editCancel"))
@@ -2110,21 +2291,32 @@ public sealed class ConfigWindow : Window
         probeState = SpeakerProbeState.Probing;
         probeMessage = string.Empty;
 
-        var host = Config.TtsHost;
-        var apiKey = Config.TtsApiKey;
+        var host = Config.TtsHost ?? string.Empty;
+        var apiKey = Config.TtsApiKey ?? string.Empty;
         _ = Task.Run(async () =>
         {
-            var result = await TtsBridge.GetSpeakersAsync(host, apiKey).ConfigureAwait(false);
-            if (result == null)
+            // 整段包住：漏出去的例外會讓狀態停在「查詢中」，按鈕到重載前都不會恢復。
+            try
+            {
+                var result = await TtsBridge.GetSpeakersAsync(host, apiKey).ConfigureAwait(false);
+                if (result == null)
+                {
+                    speakers = [];
+                    probeMessage = $"連不上 {host}/speakers。橋接沒開、位址不對或防火牆擋住都會這樣。詳細原因見記錄檔。";
+                    probeState = SpeakerProbeState.Failed;
+                    return;
+                }
+
+                speakers = result;
+                probeState = SpeakerProbeState.Ok;
+            }
+            catch (Exception ex)
             {
                 speakers = [];
-                probeMessage = $"連不上 {host}/speakers。橋接沒開、位址不對或防火牆擋住都會這樣。詳細原因見記錄檔。";
+                probeMessage = $"查詢聲線清單時出錯：{ex.Message}";
                 probeState = SpeakerProbeState.Failed;
-                return;
+                Svc.Log.Information($"[TataruPraise] 測試連線失敗：{ex.Message}");
             }
-
-            speakers = result;
-            probeState = SpeakerProbeState.Ok;
         });
     }
 }

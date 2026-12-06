@@ -38,7 +38,7 @@ public sealed class SpeakerInfo
 /// 這裡只轉發。
 /// </para>
 /// <para>
-/// 🔴 <b>連不上就只是不出聲。</b> 所有方法都不擲例外給呼叫端，失敗回 <c>null</c> 並寫一行 Information。
+/// 🔴 <b>連不上就只是不出聲。</b> 所有方法都不擲例外給呼叫端（唯一例外：呼叫端自己的取消），失敗回 <c>null</c> 並寫一行 Information。
 /// 錯誤語意：<c>404</c>＝聲線沒設定、<c>502</c>＝橋接背後的 api_v2 連不上。
 /// </para>
 /// </remarks>
@@ -58,10 +58,10 @@ public static class TtsBridge
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    /// <summary>把設定裡的 host 正規化成沒有結尾斜線的 base URL。</summary>
-    private static string NormalizeHost(string host)
+    /// <summary>把設定裡的 host 正規化成沒有結尾斜線的 base URL（設定檔被手改成 null 時當成空字串＝預設位址）。</summary>
+    private static string NormalizeHost(string? host)
     {
-        var trimmed = host.Trim().TrimEnd('/');
+        var trimmed = (host ?? string.Empty).Trim().TrimEnd('/');
         if (trimmed.Length == 0) return "http://127.0.0.1:9882";
         if (!trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             && !trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -75,7 +75,7 @@ public static class TtsBridge
     /// <summary>給 UI 顯示用的橋接位址：實際會連的 base URL 去掉 <c>http(s)://</c>。</summary>
     public static string DisplayAddress(string? host)
     {
-        var url = NormalizeHost(host ?? string.Empty);
+        var url = NormalizeHost(host);
         var scheme = url.IndexOf("://", StringComparison.Ordinal);
         return scheme >= 0 ? url[(scheme + 3)..] : url;
     }
@@ -111,7 +111,7 @@ public static class TtsBridge
     }
 
     /// <summary>列出聲線。失敗回 <c>null</c>（與「回了空陣列」分得開）。</summary>
-    public static async Task<List<SpeakerInfo>?> GetSpeakersAsync(string host, string apiKey = "", int timeoutSeconds = 10)
+    public static async Task<List<SpeakerInfo>?> GetSpeakersAsync(string? host, string apiKey = "", int timeoutSeconds = 10)
     {
         var url = NormalizeHost(host) + "/speakers";
         try
@@ -170,7 +170,9 @@ public static class TtsBridge
     /// <param name="text">要念的中文（<b>必須含自然標點</b>）。</param>
     /// <param name="timeoutSeconds">即時合成建議 10 秒；預合成按鈕用 60 秒。</param>
     /// <param name="apiKey">非空時加上 <c>Authorization: Bearer</c>，見 <see cref="ApplyAuth"/>。</param>
-    public static async Task<byte[]?> SynthesizeAsync(string host, string voiceId, string text, int timeoutSeconds, string apiKey = "")
+    /// <param name="cancel">使用者取消（預合成的「取消」）；取消時擲 <see cref="OperationCanceledException"/>，不當成合成失敗。</param>
+    public static async Task<byte[]?> SynthesizeAsync(
+        string? host, string voiceId, string text, int timeoutSeconds, string apiKey = "", CancellationToken cancel = default)
     {
         var url = NormalizeHost(host) + "/";
         var payload = new Dictionary<string, string>
@@ -182,7 +184,8 @@ public static class TtsBridge
 
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             using var request = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = new StringContent(
@@ -217,6 +220,10 @@ public static class TtsBridge
 
             RecordSynthesis(true);
             return bytes;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {

@@ -49,6 +49,13 @@ public sealed class PraiseService : IDisposable
     /// <summary>待播槽的優先權（數字小＝優先）。槽空的時候是 <see cref="int.MaxValue"/>。</summary>
     private int pendingPriority = int.MaxValue;
 
+    /// <summary>待播槽那一句真的播出來時要做的事（登入日期戳）；被擠掉或丟棄就不做。</summary>
+    private Action? pendingOnSpoken;
+
+    // Speak 即時合成中的句子：同一句在合成完成前再被叫，不重送一次 HTTP（受 speakGate 保護）。
+    private readonly HashSet<string> speakInFlight = new(StringComparer.Ordinal);
+    private readonly object speakGate = new();
+
     /// <summary>最近幾次真的出聲的紀錄（DTR 的 tooltip 用）。</summary>
     private readonly List<(DateTime WhenLocal, string Category, string Text)> history = [];
 
@@ -213,7 +220,11 @@ public sealed class PraiseService : IDisposable
     /// 但這一次的機率不一樣。<b>不要</b>為此另開一個情境——情境是 pool.json 的鍵，
     /// 多開一個等於使用者要多養一池句子。
     /// </remarks>
-    public bool TryTrigger(string category, int? chanceOverride = null)
+    /// <param name="onSpoken">
+    /// 這一句<b>真的播出來</b>時在框架執行緒上呼叫一次：直接播就是當下，排進待播槽就是倒出來播的那一刻；
+    /// 被擠掉或丟棄就不呼叫。回傳 <c>true</c> 只代表已受理，要「真的出聲」才算數的事放這裡。
+    /// </param>
+    public bool TryTrigger(string category, int? chanceOverride = null, Action? onSpoken = null)
     {
         if (!config.Enabled) return false;
         if (CooldownRemainingSecondsOf(category) > 0) return false;
@@ -222,7 +233,7 @@ public sealed class PraiseService : IDisposable
         if (chance <= 0) return false;
         if (chance < 100 && Random.Shared.Next(100) >= chance) return false;
 
-        return PlayFromPool(category);
+        return PlayFromPool(category, onSpoken);
     }
 
     /// <summary>這個情境存在嗎（IPC 要分得出「未知情境」與「有情境但沒句子」）。</summary>
@@ -240,7 +251,7 @@ public sealed class PraiseService : IDisposable
         if (!config.Enabled) return false;
         if (category == PraiseCategory.ReadyCheck && SkipReadyCheckIpc()) return false;
         if (CooldownRemainingSecondsOf(category) > 0) return false;
-        return PlayFromPool(category);
+        return PlayFromPool(category, null);
     }
 
     /// <summary>
@@ -274,21 +285,30 @@ public sealed class PraiseService : IDisposable
     /// <remarks>
     /// 先查語音快取；沒有的話丟一個背景 Task 去 9882 即時合成（逾時 10 秒），合成好順便寫進快取。
     /// 回傳值是「有沒有排進去」——即時合成那條路是<b>非同步</b>的，回 <c>true</c> 只代表已受理，
-    /// 不代表真的出得了聲（橋接連不上就只是不出聲）。
+    /// 不代表真的出得了聲（橋接連不上就只是不出聲）。🔴 這個回傳語意是 IPC 契約，不改。
+    /// <para>
+    /// 沒有快取的句子記進 Speak 登記簿（<see cref="PraisePool.RememberSpeakLine"/>），
+    /// 「預合成全部」會一起合成，之後就不必靠遊戲中的即時合成。同一句合成中再被叫不重送。
+    /// </para>
     /// </remarks>
     public bool Speak(string text)
     {
         if (!config.Enabled) return false;
         if (string.IsNullOrWhiteSpace(text)) return false;
-        if (audio.IsBusy) return false;
 
         var trimmed = text.Trim();
         var cached = pool.CachePathFor(trimmed);
-        if (File.Exists(cached))
+        var hasCache = File.Exists(cached);
+
+        // 喇叭忙著也記：這一次念不出來，但下次預合成之後就有了。
+        if (!hasCache) pool.RememberSpeakLine(trimmed);
+
+        if (audio.IsBusy) return false;
+        if (hasCache) return audio.TryPlayFile(cached, config.Volume);
+
+        lock (speakGate)
         {
-            var queued = audio.TryPlayFile(cached, config.Volume);
-            if (queued) MarkSpoken();
-            return queued;
+            if (!speakInFlight.Add(trimmed)) return true;
         }
 
         // 即時合成：不在呼叫端的執行緒上等 HTTP。
@@ -298,14 +318,24 @@ public sealed class PraiseService : IDisposable
         var volume = config.Volume;
         _ = Task.Run(async () =>
         {
-            var wav = await TtsBridge.SynthesizeAsync(host, voice, trimmed, 10, apiKey).ConfigureAwait(false);
-            if (wav == null) return;
+            try
+            {
+                var wav = await TtsBridge.SynthesizeAsync(host, voice, trimmed, 10, apiKey).ConfigureAwait(false);
+                if (wav == null) return;
 
-            TryWriteCache(trimmed, wav);
-            audio.TryPlay(wav, volume);
+                TryWriteCache(trimmed, wav);
+                audio.TryPlay(wav, volume);
+            }
+            catch (Exception ex)
+            {
+                Svc.Log.Information($"[TataruPraise] Speak 即時合成失敗：{ex.Message}");
+            }
+            finally
+            {
+                lock (speakGate) speakInFlight.Remove(trimmed);
+            }
         });
 
-        MarkSpoken();
         return true;
     }
 
@@ -364,7 +394,7 @@ public sealed class PraiseService : IDisposable
         return true;
     }
 
-    private bool PlayFromPool(string category)
+    private bool PlayFromPool(string category, Action? onSpoken)
     {
         // 🔴 逐情境的啟用開關擋在<b>進待播槽之前</b>：
         //    ①<see cref="TryTrigger"/>（遊戲事件）與 <see cref="Praise"/>（IPC）都經過這裡，一個閘門就夠；
@@ -390,11 +420,12 @@ public sealed class PraiseService : IDisposable
         {
             OnSpoken(category, text);
             Svc.Log.Information($"[TataruPraise] 觸發「{category}」：{text}");
+            onSpoken?.Invoke();
             return true;
         }
 
         // 上一句還在播。🔴 <b>不打斷正在播的那一句</b>——把話砍在半路比晚一秒更難聽。
-        return Enqueue(category, text, path);
+        return Enqueue(category, text, path, onSpoken);
     }
 
     /// <summary>
@@ -412,7 +443,7 @@ public sealed class PraiseService : IDisposable
     /// 這跟 <see cref="Speak"/> 的回傳語意一致。
     /// </para>
     /// </remarks>
-    private bool Enqueue(string category, string text, string path)
+    private bool Enqueue(string category, string text, string path, Action? onSpoken)
     {
         var priority = PriorityOf(category);
         string? dropped = null;
@@ -431,6 +462,7 @@ public sealed class PraiseService : IDisposable
                 pendingText = text;
                 pendingPath = path;
                 pendingPriority = priority;
+                pendingOnSpoken = onSpoken;
             }
         }
 
@@ -469,6 +501,7 @@ public sealed class PraiseService : IDisposable
         if (audio.IsBusy) return;
 
         string category, text, path;
+        Action? onSpoken;
         lock (pendingGate)
         {
             if (pendingPath.Length == 0) return;
@@ -476,11 +509,13 @@ public sealed class PraiseService : IDisposable
             category = pendingCategory;
             text = pendingText;
             path = pendingPath;
+            onSpoken = pendingOnSpoken;
 
             pendingCategory = string.Empty;
             pendingText = string.Empty;
             pendingPath = string.Empty;
             pendingPriority = int.MaxValue;
+            pendingOnSpoken = null;
         }
 
         if (!audio.TryPlayFile(path, config.Volume))
@@ -491,6 +526,7 @@ public sealed class PraiseService : IDisposable
 
         OnSpoken(category, text);
         Svc.Log.Information($"[TataruPraise] 待播的「{category}」接著播：{text}");
+        onSpoken?.Invoke();
     }
 
     /// <summary>真的出聲了：推冷卻、記進 DTR 歷史。</summary>
@@ -525,7 +561,6 @@ public sealed class PraiseService : IDisposable
             var tmp = path + ".tmp";
             File.WriteAllBytes(tmp, wav);
             File.Move(tmp, path, overwrite: true);
-            pool.SetCachedWav(text, "cache/" + PraisePool.CacheFileName(text));
         }
         catch (Exception ex)
         {
