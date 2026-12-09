@@ -52,17 +52,17 @@ public sealed class ConfigWindow : Window
 
     private static readonly string DutyPopTooltip =
         "副本配對排到的時候出聲（來源是 IClientState.CfPop，不是聊天訊息比對）。" + "\n"
-        + "📌 情境鍵是「副本排到」，跟 NotificationMaster 用 IPC 叫的是同一個鍵。" + "\n"
+        + "※情境鍵是「副本排到」，跟 NotificationMaster 用 IPC 叫的是同一個鍵。" + "\n"
         + $"兩邊同時開也只會聽到一聲：這個情境的冷卻預設是 {PraiseCategory.DefaultCooldownSeconds(PraiseCategory.DutyPop)} 秒，緊接著的第二次會被吸掉。";
 
     private static readonly string ReadyCheckTooltip =
         "別人發起準備確認、「準備確認開始了。準備好了嗎？」跳出來的那一刻出聲；" + "\n"
         + "自己發起時是在「要對小隊或團隊全體人員進行準備確認嗎？」跳出來時。" + "\n"
         + "判準是那個是／否視窗的整句文字，跟遊戲資料表逐字比對。" + "\n"
-        + "📌 NotificationMaster（7.25.0.2 起）也在提示框一跳出就叫同一個鍵；同一次準備確認裡後到的那一聲會被略過"
+        + "※NotificationMaster（7.25.0.2 起）也在提示框一跳出就叫同一個鍵；同一次準備確認裡後到的那一聲會被略過"
         + $"（{ReadyCheckGate.SameCheckMilliseconds / 1000} 秒內），只聽得到一次。" + "\n"
         + "關掉＝只靠 NotificationMaster 的 IPC 呼叫。" + "\n"
-        + "🔴 只是聽，不會替你按「準備完畢」。";
+        + "● 只是聽，不會替你按「準備完畢」。";
 
     private static readonly string BuiltinNoticeFooterText =
         "上面這幾條內建通知與警示一樣不擲機率骰（等同 100%），但照走各自的冷卻（預設 "
@@ -94,11 +94,31 @@ public sealed class ConfigWindow : Window
 
     private static readonly string LengthLimitTooltip =
         "「全部擴充」與單列的「生成」生回來的句子，超過上限就直接丟掉，不會進池（丟了幾句會寫在上面「上次結果」那一行與記錄檔裡）。\n"
-        + "📌 這是「全域」上限，只管沒有自己上限的情境（你自己新增的）。\n"
+        + "※這是「全域」上限，只管沒有自己上限的情境（你自己新增的）。\n"
         + $"內建情境各有自己的上限（{DistinctJoined(PraiseCategory.MaxLengths.Values)} 字），不跟這個滑桿走；要改請在上面的情境表格按「編輯」填覆寫。\n"
         + "字數不含空白，中文標點算在內。提示詞要模型生幾個字會跟著有效上限自動算，\n"
         + "所以上限調高，生出來的句子也會變長。\n"
-        + "🔴 上限只擋新生成的句子；pool.json 裡已經有的長句不會被動到。";
+        + "● 上限只擋新生成的句子；pool.json 裡已經有的長句不會被動到。";
+
+    /// <summary><see cref="TcUi.Tooltip"/> 的變體：行首的 ●（重要）／▲（注意）依語氣上色。
+    /// ImGui 只認 16 位元字元，表情符號畫出來是〓，所以改用遊戲字型有的符號。</summary>
+    private static void MarkedTooltip(string text)
+    {
+        using var tip = TcUi.BeginTooltip();
+        foreach (var line in text.Split('\n'))
+        {
+            var tone = line.StartsWith('●') ? TcTone.Error : line.StartsWith('▲') ? TcTone.Caution : TcTone.Unknown;
+            if (tone == TcTone.Unknown)
+            {
+                ImGui.TextUnformatted(line);
+                continue;
+            }
+
+            ImGui.TextColored(TcUi.ToneColor(tone), line[..1]);
+            ImGui.SameLine(0, 0);
+            ImGui.TextUnformatted(line[1..]);
+        }
+    }
 
     private static string Seconds(TimeSpan span)
         => span.TotalSeconds.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
@@ -295,12 +315,12 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            TcUi.Tooltip(
+            MarkedTooltip(
                 "「橋接」後面是現在設定的橋接位址（在「語音」分頁改）。" + "\n"
                 + "改了位址之後、下一次合成之前，這裡留的還是改之前那一次的結果。" + "\n"
                 + "這一列只記合成的結果：你按「合成」／「預合成全部」的時候才會更新。" + "\n"
                 + "「語音」分頁的「測試連線」也會連橋接，但只查聲線清單，不動這一列。" + "\n"
-                + "🔴 遊戲中的觸發完全不連網：那條路只播已經存在的 WAV 檔。" + "\n"
+                + "● 遊戲中的觸發完全不連網：那條路只播已經存在的 WAV 檔。" + "\n"
                 + "（例外是別的插件用 IPC Speak 念一句池裡沒有的話，那會即時合成一次。）" + "\n"
                 + "失敗原因寫在記錄檔：404＝聲線沒設定、502＝橋接背後的 api_v2 連不上。");
         }
@@ -485,10 +505,10 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            TcUi.Tooltip(
+            MarkedTooltip(
                 "第一次通關某個副本時改用這個機率（其他副本走下面的「觸發機率」）。\n"
                 + "想關掉這個加權就把它調成跟「觸發機率」一樣。\n"
-                + "🔴 「通關過沒有」是這個插件自己記的，不是遊戲的通關紀錄——\n"
+                + "● 「通關過沒有」是這個插件自己記的，不是遊戲的通關紀錄——\n"
                 + "裝插件之前跑過的副本，第一次再跑照樣會算成首次通關。\n"
                 + "反查不到副本資料的場景一律當一般副本處理。");
         }
@@ -521,7 +541,7 @@ public sealed class ConfigWindow : Window
         {
             TcUi.Tooltip(
                 "以本機日期算「今天」。關掉就退回每次登入都試一次。\n"
-                + "📌 日期只在真的出聲之後才記——冷卻擋掉、機率沒中、池裡沒有已合成的句子，\n"
+                + "※日期只在真的出聲之後才記——冷卻擋掉、機率沒中、池裡沒有已合成的句子，\n"
                 + "都不算今天用掉了，換角色重登還是有機會聽到。");
         }
 
@@ -633,7 +653,7 @@ public sealed class ConfigWindow : Window
             TcUi.Tooltip(
                 "有人傳密語給你的時候出聲。判準只有聊天類型（TellIncoming），不比對任何文字。" + "\n"
                 + "自己送出去的密語（TellOutgoing）不算，所以不會自己喊自己。" + "\n"
-                + "📌 情境鍵是「被密語」，跟外部插件叫的「私訊」是兩個鍵——兩邊都開就會聽到兩次。");
+                + "※情境鍵是「被密語」，跟外部插件叫的「私訊」是兩個鍵——兩邊都開就會聽到兩次。");
         }
 
         var cfPop = Config.TriggerDutyPop;
@@ -645,27 +665,27 @@ public sealed class ConfigWindow : Window
         if (ImGui.Checkbox("組隊邀請", ref partyInvite)) { Config.TriggerPartyInvite = partyInvite; Config.Save(); }
         if (ImGui.IsItemHovered())
         {
-            TcUi.Tooltip(
+            MarkedTooltip(
                 "有人邀你入隊、邀請視窗跳出來的時候出聲。" + "\n"
-                + "🔴 只是聽那個視窗有沒有出現，不會替你按同意或拒絕。" + "\n"
-                + "⚠️ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
+                + "● 只是聽那個視窗有沒有出現，不會替你按同意或拒絕。" + "\n"
+                + "▲ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
         }
 
         var trade = Config.TriggerTradeRequest;
         if (ImGui.Checkbox("交易請求", ref trade)) { Config.TriggerTradeRequest = trade; Config.Save(); }
         if (ImGui.IsItemHovered())
         {
-            TcUi.Tooltip(
+            MarkedTooltip(
                 "有人跟你要求交易、交易視窗跳出來的時候出聲。" + "\n"
-                + "🔴 只是聽那個視窗有沒有出現，不會替你按任何按鈕。" + "\n"
-                + "📌 你自己主動找人交易時開的也是同一個視窗，所以那時候也會響一次。" + "\n"
-                + "⚠️ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
+                + "● 只是聽那個視窗有沒有出現，不會替你按任何按鈕。" + "\n"
+                + "※你自己主動找人交易時開的也是同一個視窗，所以那時候也會響一次。" + "\n"
+                + "▲ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
         }
 
         var readyCheck = Config.TriggerReadyCheck;
         if (ImGui.Checkbox("準備確認（提示框跳出時）", ref readyCheck)) { Config.TriggerReadyCheck = readyCheck; Config.Save(); }
         if (ImGui.IsItemHovered())
-            TcUi.Tooltip(ReadyCheckTooltip);
+            MarkedTooltip(ReadyCheckTooltip);
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -1401,9 +1421,9 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered())
             {
-                TcUi.Tooltip(
+                MarkedTooltip(
                     "這個情境要念的那一句。改完按 Enter 或點到別的地方就會寫進 pool.json。\n"
-                    + "🔴 送出之後這個情境就只剩你打的這一句，舊句與它的語音會被刪掉（不可回復）。\n"
+                    + "● 送出之後這個情境就只剩你打的這一句，舊句與它的語音會被刪掉（不可回復）。\n"
                     + "改了字就要重新按「合成」——舊語音對不上新句子。");
             }
 
@@ -2100,9 +2120,9 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
-                TcUi.Tooltip(
+                MarkedTooltip(
                     $"把整池丟掉，回到內建的 {defaultCount} 句。\n"
-                    + "🔴 不可回復。按下去之後還會再確認一次才真的執行。\n"
+                    + "● 不可回復。按下去之後還會再確認一次才真的執行。\n"
                     + "執行前會先把現在的 pool.json 備份成同一個資料夾裡的 pool.backup-<日期-時間>.json。");
             }
         }
@@ -2198,7 +2218,7 @@ public sealed class ConfigWindow : Window
         {
             TcUi.Tooltip(
                 "用 Gemini 擴充所有情境，寫進 pool.json。新句子還沒有語音。\n"
-                + "📌 是「每個情境各發一次請求、各要一樣多句」，順序跑、彼此獨立——\n"
+                + "※是「每個情境各發一次請求、各要一樣多句」，順序跑、彼此獨立——\n"
                 + "某一個情境失敗不會影響其他情境。\n"
                 + "各情境實際入池的數量還是會有差（過濾與重複的良率不同），\n"
                 + "落後的那一類用上面表格那一列的「生成」單獨補就好。");
@@ -2282,7 +2302,7 @@ public sealed class ConfigWindow : Window
         SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
-            TcUi.Tooltip(LengthLimitTooltip);
+            MarkedTooltip(LengthLimitTooltip);
 
         var overLimit = overLimitCount;
         if (overLimit <= 0)
@@ -2302,9 +2322,9 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
-                TcUi.Tooltip(
+                MarkedTooltip(
                     "把池裡超過上限的句子從 pool.json 刪掉，連同它們已經合成好的 WAV 快取一起刪。\n"
-                    + "🔴 不可回復。按下去之後還會再確認一次才真的執行。");
+                    + "● 不可回復。按下去之後還會再確認一次才真的執行。");
             }
         }
         else
