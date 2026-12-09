@@ -4,9 +4,9 @@ using System.IO;
 using System.Numerics;
 using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using TataruPraise.Core;
+using TcUiKit;
 
 namespace TataruPraise.Windows;
 
@@ -212,15 +212,6 @@ public sealed class ConfigWindow : Window
     public override void Draw()
     {
         DrawMasterSwitch();
-
-        // 🔴 這一行是「為什麼句子這麼短」的唯一解釋，放在最上面、不藏 tooltip。
-        //    使用者找不到長句誇獎在哪裡的時候，會以為外掛壞了而不是以為自己沒展開。
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
-        ImGui.TextDisabled(
-            "預設是每個情境一句極短音效提示；"
-            + "要長句誇獎請到「短句」分頁的「進階」，在情境表格按「編輯」調高那個情境的句長上限，再按「生成」擴充。");
-        ImGui.PopTextWrapPos();
-
         DrawStatusLine();
 
         ImGui.Separator();
@@ -286,7 +277,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "整池「有 WAV 檔的句數／總句數」。" + "\n"
                 + "沒有 WAV 的句子永遠不會被挑到——挑句時就先把它們濾掉了，" + "\n"
                 + "所以「有句子」跟「會出聲」是兩件事。");
@@ -304,7 +295,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "「橋接」後面是現在設定的橋接位址（在「語音」分頁改）。" + "\n"
                 + "改了位址之後、下一次合成之前，這裡留的還是改之前那一次的結果。" + "\n"
                 + "這一列只記合成的結果：你按「合成」／「預合成全部」的時候才會更新。" + "\n"
@@ -390,7 +381,7 @@ public sealed class ConfigWindow : Window
         }
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("關掉的時候，遊戲事件、IPC 呼叫一律不出聲。「語音」分頁的「試播一句」與「短句」分頁每一列的「試播」不受總開關限制。");
+            TcUi.Tooltip("關掉的時候，遊戲事件、IPC 呼叫一律不出聲。「語音」分頁的「試播一句」與「短句」分頁每一列的「試播」不受總開關限制。");
 
         ImGui.SameLine();
         plugin.Service.CollectCooling(coolingScratch);
@@ -408,32 +399,78 @@ public sealed class ConfigWindow : Window
             ImGui.TextDisabled(stateText);
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(MasterStateTooltip());
+            TcUi.Tooltip(MasterStateTooltip());
+
+        DrawIntroFold();
+    }
+
+    // 「為什麼句子這麼短」：收進總開關這一列尾端的說明圖示；展開時畫在這一列下面（原本的位置）。
+    // 「進階」的標題本身寫著多句與句長上限，入口收起來也看得見。
+    private const string IntroText =
+        "預設是每個情境一句極短音效提示；"
+        + "要長句誇獎請到「短句」分頁的「進階」，在情境表格按「編輯」調高那個情境的句長上限，再按「生成」擴充。";
+
+    /// <summary>設定視窗固定說明的單項展開（只存記憶體）。</summary>
+    private readonly HashSet<string> expandedHelp = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 總開關列尾端：說明圖示＋靠右的「顯示全部說明」，展開的說明畫在這一列下面。
+    /// 不用 <see cref="TcUi.FoldText"/>：它展開時當場換行，靠右的勾選框會被擠到段落後面。
+    /// </summary>
+    private void DrawIntroFold()
+    {
+        var showAll = Config.ShowAllDescriptions;
+        var open = showAll || expandedHelp.Contains(IntroText);
+        if (!showAll)
+        {
+            if (TcUi.InfoMarker(clickable: true) && !open)
+                TcUi.Tooltip(IntroText);
+            if (ImGui.IsItemClicked())
+            {
+                if (!expandedHelp.Remove(IntroText))
+                    expandedHelp.Add(IntroText);
+                open = !open;
+            }
+        }
+
+        const string showAllLabel = "顯示全部說明";
+        var toggleWidth = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(showAllLabel).X;
+        ImGui.SameLine();
+        var rightX = ImGui.GetWindowContentRegionMax().X - toggleWidth;
+        if (rightX > ImGui.GetCursorPosX())
+            ImGui.SetCursorPosX(rightX);
+        if (ImGui.Checkbox(showAllLabel + "##showAllDescriptions", ref showAll))
+        {
+            Config.ShowAllDescriptions = showAll;
+            Config.Save();
+        }
+
+        if (open)
+            TcUi.Wrapped(IntroText);
     }
 
     private void DrawTriggerTab()
     {
         ImGui.Spacing();
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
-        ImGui.TextDisabled(TriggerIntroText);
-        ImGui.PopTextWrapPos();
 
         // 🔴 兩層開關要在列上講清楚：這裡開著卻不出聲的時候，使用者第一個念頭是「外掛壞了」。
         ImGui.TextDisabled("這裡是「事件層」；「短句」分頁每一列最左邊還有「情境層」的勾選——兩層都開才會響。");
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "事件層＝這個遊戲事件要不要去叫那個情境。\n"
                 + "情境層＝那個情境本身要不要出聲（也管別的插件用 IPC Praise 叫它）。\n"
                 + "任一層關著就不會出聲，而且是靜默的——所以兩層都畫在列上。");
         }
+
+        TcUi.FoldText(TriggerIntroText, expandedHelp, Config.ShowAllDescriptions);
 
         ImGui.Spacing();
 
         var duty = Config.TriggerDutyComplete;
         if (ImGui.Checkbox("副本完成", ref duty)) { Config.TriggerDutyComplete = duty; Config.Save(); }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("來源是 Dalamud 的 IDutyState.DutyCompleted，不是聊天訊息比對。");
+            TcUi.Tooltip("來源是 Dalamud 的 IDutyState.DutyCompleted，不是聊天訊息比對。");
 
         ImGui.Indent();
         var firstClear = Config.FirstClearChancePercent;
@@ -448,7 +485,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "第一次通關某個副本時改用這個機率（其他副本走下面的「觸發機率」）。\n"
                 + "想關掉這個加權就把它調成跟「觸發機率」一樣。\n"
                 + "🔴 「通關過沒有」是這個插件自己記的，不是遊戲的通關紀錄——\n"
@@ -464,7 +501,7 @@ public sealed class ConfigWindow : Window
         if (ImGui.Checkbox("升等", ref level)) { Config.TriggerLevelUp = level; Config.Save(); }
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "只在等級真的往上跳的時候才算。\n"
                 + "登入時客戶端會回報一次目前等級、切職業也會回報新職業的等級，那兩種都不會觸發。");
         }
@@ -482,7 +519,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "以本機日期算「今天」。關掉就退回每次登入都試一次。\n"
                 + "📌 日期只在真的出聲之後才記——冷卻擋掉、機率沒中、池裡沒有已合成的句子，\n"
                 + "都不算今天用掉了，換角色重登還是有機會聽到。");
@@ -499,7 +536,7 @@ public sealed class ConfigWindow : Window
         var gil = Config.TriggerGilMilestone;
         if (ImGui.Checkbox("Gil 里程碑", ref gil)) { Config.TriggerGilMilestone = gil; Config.Save(); }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(GilTooltip);
+            TcUi.Tooltip(GilTooltip);
 
         ImGui.Indent();
         var step = (int)Math.Clamp(Config.GilMilestoneStep, 10_000, int.MaxValue);
@@ -519,7 +556,7 @@ public sealed class ConfigWindow : Window
         var lowHp = Config.TriggerLowHp;
         if (ImGui.Checkbox("血量低", ref lowHp)) { Config.TriggerLowHp = lowHp; Config.Save(); }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(LowHpTooltip);
+            TcUi.Tooltip(LowHpTooltip);
 
         ImGui.Indent();
         var hpThreshold = Config.LowHpThresholdPercent;
@@ -537,7 +574,7 @@ public sealed class ConfigWindow : Window
         var marked = Config.TriggerMarkedByMany;
         if (ImGui.Checkbox("被大量敵人標記（僅 PvP）", ref marked)) { Config.TriggerMarkedByMany = marked; Config.Save(); }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(MarkedByManyTooltip);
+            TcUi.Tooltip(MarkedByManyTooltip);
 
         ImGui.Indent();
         var markedCount = Config.MarkedByManyCount;
@@ -555,7 +592,7 @@ public sealed class ConfigWindow : Window
         var behind = Config.TriggerEnemyBehind;
         if (ImGui.Checkbox("敵人從後面來（僅 PvP）", ref behind)) { Config.TriggerEnemyBehind = behind; Config.Save(); }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(EnemyBehindTooltip);
+            TcUi.Tooltip(EnemyBehindTooltip);
 
         ImGui.Indent();
         var behindRange = Config.EnemyBehindRange;
@@ -586,13 +623,14 @@ public sealed class ConfigWindow : Window
         ImGui.Separator();
         ImGui.Spacing();
         ImGui.TextDisabled("內建通知（只讀狀態、純出聲，不會替你按任何按鈕）");
+        TcUi.FoldText("其餘情境（潛水艇、製作、宇宙、任務開始…）沒有內建觸發，由別的插件用 IPC 呼叫。", expandedHelp, Config.ShowAllDescriptions);
         ImGui.Spacing();
 
         var tell = Config.TriggerTellReceived;
         if (ImGui.Checkbox("被密語", ref tell)) { Config.TriggerTellReceived = tell; Config.Save(); }
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "有人傳密語給你的時候出聲。判準只有聊天類型（TellIncoming），不比對任何文字。" + "\n"
                 + "自己送出去的密語（TellOutgoing）不算，所以不會自己喊自己。" + "\n"
                 + "📌 情境鍵是「被密語」，跟外部插件叫的「私訊」是兩個鍵——兩邊都開就會聽到兩次。");
@@ -601,13 +639,13 @@ public sealed class ConfigWindow : Window
         var cfPop = Config.TriggerDutyPop;
         if (ImGui.Checkbox("副本排到（內建）", ref cfPop)) { Config.TriggerDutyPop = cfPop; Config.Save(); }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(DutyPopTooltip);
+            TcUi.Tooltip(DutyPopTooltip);
 
         var partyInvite = Config.TriggerPartyInvite;
         if (ImGui.Checkbox("組隊邀請", ref partyInvite)) { Config.TriggerPartyInvite = partyInvite; Config.Save(); }
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "有人邀你入隊、邀請視窗跳出來的時候出聲。" + "\n"
                 + "🔴 只是聽那個視窗有沒有出現，不會替你按同意或拒絕。" + "\n"
                 + "⚠️ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
@@ -617,7 +655,7 @@ public sealed class ConfigWindow : Window
         if (ImGui.Checkbox("交易請求", ref trade)) { Config.TriggerTradeRequest = trade; Config.Save(); }
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "有人跟你要求交易、交易視窗跳出來的時候出聲。" + "\n"
                 + "🔴 只是聽那個視窗有沒有出現，不會替你按任何按鈕。" + "\n"
                 + "📌 你自己主動找人交易時開的也是同一個視窗，所以那時候也會響一次。" + "\n"
@@ -627,14 +665,7 @@ public sealed class ConfigWindow : Window
         var readyCheck = Config.TriggerReadyCheck;
         if (ImGui.Checkbox("準備確認（提示框跳出時）", ref readyCheck)) { Config.TriggerReadyCheck = readyCheck; Config.Save(); }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(ReadyCheckTooltip);
-
-        ImGui.Spacing();
-        ImGui.TextDisabled(BuiltinNoticeFooterText);
-
-        ImGui.Spacing();
-        ImGui.TextDisabled("其餘情境（潛水艇、製作、宇宙、任務開始…）沒有內建觸發，由別的插件用 IPC 呼叫。");
-
+            TcUi.Tooltip(ReadyCheckTooltip);
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -651,7 +682,7 @@ public sealed class ConfigWindow : Window
         SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(GlobalCooldownTooltip);
+            TcUi.Tooltip(GlobalCooldownTooltip);
 
         var chance = Config.ChancePercent;
         ImGui.SetNextItemWidth(UiScale.Px(260f));
@@ -665,11 +696,14 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "過了冷卻之後再擲一次骰。只管副本完成、升等、登入、Gil 里程碑這四個觸發；\n"
                 + "警示、內建通知與別的插件的 IPC 呼叫都不擲骰。\n"
                 + "設 0＝這四個都不會響（首次通關除外，它看上面的「首次通關機率」）。");
         }
+
+        // 內建通知與警示「不擲骰、照走冷卻」：接在機率滑桿旁，展開時仍在那兩區的下面（句中的「上面」照樣成立）。
+        TcUi.FoldText(BuiltinNoticeFooterText, expandedHelp, Config.ShowAllDescriptions);
     }
 
     /// <summary>兩條 PvP 警示旁的「這一場判不判得出敵我」；判不出＝那一場不會響，所以畫在列上。</summary>
@@ -691,7 +725,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 (watcher.PvpJudge == PvpJudgeState.Disabled ? $"原因：{watcher.PvpJudgeReason}。\n" : string.Empty)
                 + "每一場 PvP 開始時檢查一次：讀得到遊戲的 Battalion 表、格式是三隊互相敵對、自己的隊伍編號在表裡，才算判得出。\n"
                 + "判不出的那一場兩條 PvP 警示都不響（不會退回只看敵對旗標——台服前線的敵人那個旗標不會亮），下一場再重判。\n"
@@ -714,7 +748,7 @@ public sealed class ConfigWindow : Window
         SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(TtsHostTooltip);
+            TcUi.Tooltip(TtsHostTooltip);
 
         var apiKey = Config.TtsApiKey ?? string.Empty;
         ImGui.SetNextItemWidth(UiScale.Px(300f));
@@ -728,7 +762,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "非必填。有填的話每次請求會加上 Authorization: Bearer <key>。\n"
                 + "本機、沒有驗證的橋接留空即可；架在需要驗證的服務或反向代理後面才需要填。\n"
                 + "存在本機設定檔裡（明文），跟其他插件設定一樣不會加密。");
@@ -753,7 +787,7 @@ public sealed class ConfigWindow : Window
             case SpeakerProbeState.Failed:
                 ImGui.TextColored(ColorBad, "橋接狀態：未連線");
                 if (ImGui.IsItemHovered() && probeMessage.Length > 0)
-                    ImGui.SetTooltip(probeMessage);
+                    TcUi.Tooltip(probeMessage);
                 break;
         }
 
@@ -779,8 +813,7 @@ public sealed class ConfigWindow : Window
         if (ImGui.Button("試播一句##test"))
             plugin.RunTest();
 
-        ImGui.SameLine();
-        ImGui.TextDisabled("（也可以用指令 /tataru test）");
+        TcUi.FoldText("（也可以用指令 /tataru test）", expandedHelp, Config.ShowAllDescriptions);
 
         if (plugin.LastTestMessage.Length > 0)
         {
@@ -825,8 +858,7 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
-                using var fullAlpha = ImRaii.PushStyle(ImGuiStyleVar.Alpha, 1f);
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     "池裡每一句（含別的插件要念的句子）都用現在的聲線重新合成，蓋掉既有語音。換聲線之後用。\n"
                     + "某一句合成失敗時那一句保留舊語音。可能要跑好幾分鐘，進度在「短句」分頁「預合成全部」那一排。\n"
                     + "按下去之後還會再確認一次。");
@@ -874,7 +906,7 @@ public sealed class ConfigWindow : Window
         var open = ImGui.CollapsingHeader(header);
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "別的插件（例如 AutoRetainer、TCToolbox）用 IPC Speak 指定要念、而且當時還沒有語音的句子，會記在這裡。\n"
                 + $"「預合成全部」會一起合成；之後念到就直接播，不必在遊戲中即時連橋接。最多記 {PraisePool.SpeakLineLimit} 句。\n"
                 + "這些句子的語音不會因為你改短句、移除超長句或重置池而被刪掉。");
@@ -916,7 +948,7 @@ public sealed class ConfigWindow : Window
             ImGui.EndDisabled();
 
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(cached ? "用現在的聲線重新合成這一句（蓋掉舊語音）。" : "把這一句送去橋接合成。");
+                TcUi.Tooltip(cached ? "用現在的聲線重新合成這一句（蓋掉舊語音）。" : "把這一句送去橋接合成。");
 
             ImGui.TableNextColumn();
             if (ImGui.Button($"移除##speakDel-{i}"))
@@ -926,7 +958,7 @@ public sealed class ConfigWindow : Window
             }
 
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("從清單拿掉（語音檔留著）。別的插件下次又念這一句而且沒有語音時，會再記回來。");
+                TcUi.Tooltip("從清單拿掉（語音檔留著）。別的插件下次又念這一句而且沒有語音時，會再記回來。");
         }
 
         ImGui.EndTable();
@@ -1028,7 +1060,7 @@ public sealed class ConfigWindow : Window
         ImGui.Spacing();
         ImGui.TextDisabled("池與語音快取的位置");
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"{plugin.Pool.PoolPath}\n{plugin.Pool.CacheDirectory}");
+            TcUi.Tooltip($"{plugin.Pool.PoolPath}\n{plugin.Pool.CacheDirectory}");
 
         ImGui.Spacing();
         ImGui.Separator();
@@ -1051,7 +1083,7 @@ public sealed class ConfigWindow : Window
         ImGui.TextDisabled("分享已合成的語音給朋友");
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "「匯出」會把目前已經合成好語音的句子連同音檔打包成一個 zip，存到桌面，方便你直接傳給朋友。\n"
                 + "對方在他自己的塔塔露誇獎裡貼上收到的檔案路徑按「匯入」，那些句子跟音檔就會補進他的誇獎池——\n"
                 + "他不需要自己架橋接、也不用重新合成一次。\n"
@@ -1102,7 +1134,7 @@ public sealed class ConfigWindow : Window
         ImGui.SetNextItemWidth(UiScale.Px(400f));
         ImGui.InputText("收到的 zip 路徑##importPath", ref importPath, 512);
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("把朋友傳給你的 zip 檔路徑貼在這裡（例如存到桌面之後，從檔案總管複製路徑）。");
+            TcUi.Tooltip("把朋友傳給你的 zip 檔路徑貼在這裡（例如存到桌面之後，從檔案總管複製路徑）。");
 
         ImGui.SameLine();
         var canImport = importPath.Trim().Length > 0;
@@ -1126,7 +1158,7 @@ public sealed class ConfigWindow : Window
         ImGui.EndDisabled();
 
         if (importBlocked && canImport && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("有工作正在跑（預合成、生成、重置…），跑完才能匯入：匯入也會改寫 pool.json。");
+            TcUi.Tooltip("有工作正在跑（預合成、生成、重置…），跑完才能匯入：匯入也會改寫 pool.json。");
 
         if (importResultMessage.Length > 0)
         {
@@ -1301,8 +1333,9 @@ public sealed class ConfigWindow : Window
         var running = plugin.Jobs.IsRunning;
         var runningCategory = plugin.Jobs.RunningCategory;
 
+        // 第一句留在列上：送出會刪掉舊句，動手前就要看得到；第二句表頭與各欄 tooltip 都講了，收進說明圖示。
         ImGui.TextDisabled("每個情境一句短句。改完按 Enter 或點到別的地方就會寫進 pool.json。");
-        ImGui.TextDisabled("最左邊的勾選＝這個情境要不要出聲；「冷卻」可以直接在列上改。");
+        TcUi.FoldText("最左邊的勾選＝這個情境要不要出聲；「冷卻」可以直接在列上改。", expandedHelp, Config.ShowAllDescriptions);
 
         if (!ImGui.BeginTable("##shortLines", 7, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg))
             return;
@@ -1335,7 +1368,7 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     $"「{PraiseCategory.DisplayName(category)}」要不要出聲。\n"
                     + $"關掉之後：內建觸發不出聲，別的插件用 IPC Praise（「{category}」）叫它也不出聲（回 false）。\n"
                     + "「觸發」分頁的逐觸發勾選是另一層——兩層都開才會響。\n"
@@ -1368,7 +1401,7 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     "這個情境要念的那一句。改完按 Enter 或點到別的地方就會寫進 pool.json。\n"
                     + "🔴 送出之後這個情境就只剩你打的這一句，舊句與它的語音會被刪掉（不可回復）。\n"
                     + "改了字就要重新按「合成」——舊語音對不上新句子。");
@@ -1392,7 +1425,7 @@ public sealed class ConfigWindow : Window
             if (ImGui.IsItemHovered())
             {
                 var remaining = plugin.Service.CooldownRemainingSecondsOf(category);
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     (hasCooldownOverride
                         ? $"這個情境自訂了 {Config.CooldownOf(category)} 秒。"
                         : "沿用預設，沒有自訂。")
@@ -1410,7 +1443,7 @@ public sealed class ConfigWindow : Window
                     Config.SetCooldown(category, 0);
 
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip($"清掉「{PraiseCategory.DisplayName(category)}」的冷卻自訂，退回{fallbackText}。");
+                    TcUi.Tooltip($"清掉「{PraiseCategory.DisplayName(category)}」的冷卻自訂，退回{fallbackText}。");
             }
 
             // ── 語音：有／無要在列上看得見（沒有 WAV ＝ 靜默不出聲）──
@@ -1419,7 +1452,7 @@ public sealed class ConfigWindow : Window
             {
                 ImGui.TextColored(ColorUnknown, "—");
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip("這個情境一句都沒有，先在左邊打一句短句。");
+                    TcUi.Tooltip("這個情境一句都沒有，先在左邊打一句短句。");
             }
             else if (total == 1)
             {
@@ -1428,7 +1461,7 @@ public sealed class ConfigWindow : Window
                     cached > 0 ? "有" : "無");
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(
+                    TcUi.Tooltip(
                         cached > 0
                             ? "這句已經有合成好的 WAV，事件發生時就會出聲。"
                             : "這句還沒有語音，按右邊的「合成」。沒有語音的情境不會出聲，而且是靜默的。");
@@ -1442,7 +1475,7 @@ public sealed class ConfigWindow : Window
                 ImGui.TextColored(color, $"{cached}/{total} 句");
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(
+                    TcUi.Tooltip(
                         $"這個情境有 {total} 句（其中 {cached} 句有語音），播的時候是隨機挑一句。\n"
                         + "左邊顯示的是第一句。在那裡改字並送出，會把這個情境收成「只有你打的那一句」，\n"
                         + "其他句子與它們的語音一起刪掉（不可回復）。");
@@ -1461,7 +1494,7 @@ public sealed class ConfigWindow : Window
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
                 var missing = total - cached;
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     total == 0
                         ? "這個情境一句都沒有，先在左邊打一句短句。"
                         : missing > 0
@@ -1479,7 +1512,7 @@ public sealed class ConfigWindow : Window
             // 🔴 同樣要帶 AllowWhenDisabled：沒有 WAV 的時候這顆是灰的，而那正是最需要說明的狀態。
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     cached > 0
                         ? $"現在播一次「{PraiseCategory.DisplayName(category)}」目前的語音。總開關與這一列的「啟用」關著也照播，"
                           + "而且不會推遲真正的冷卻。"
@@ -1591,7 +1624,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 $"按單一情境的「生成」、或按「全部擴充」時，每個情境跟模型要幾句（{GenerateCountMin}～{GenerateCountMax}）。\n"
                 + "實際入池的會比較少：太長、太短、沒標點、跟池裡重複的都會被丟掉，\n"
                 + "所以結果行印的是「要 N 句、新增 M 句」。");
@@ -1628,7 +1661,7 @@ public sealed class ConfigWindow : Window
                 ImGui.TextUnformatted(builtIn ? PraiseCategory.DisplayName(category) : category + " *");
                 if (!builtIn && ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(
+                    TcUi.Tooltip(
                         "自訂情境，沒有內建的遊戲觸發來源。\n"
                         + $"照樣可以生成與合成，也可以用 IPC {IpcContract.Praise}(\"{category}\") 指定它播。");
                 }
@@ -1647,20 +1680,13 @@ public sealed class ConfigWindow : Window
                     // 🔴 「沒有描述」要在列上看得見：生句時只能拿鍵名當線索，句子會空泛。
                     ImGui.TextColored(ColorUnknown, "（沒有描述）");
                     if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("這個情境沒有描述，生句時只能用情境名當線索。按「編輯」補一段。");
+                        TcUi.Tooltip("這個情境沒有描述，生句時只能用情境名當線索。按「編輯」補一段。");
                 }
                 else
                 {
                     ImGui.TextUnformatted(Truncate(description, DescriptionPreviewChars));
-                    // 換行位置要推在說明框自己的視窗裡：SetTooltip 會開新視窗，推在外面那層沒有作用。
                     if (ImGui.IsItemHovered())
-                    {
-                        ImGui.BeginTooltip();
-                        ImGui.PushTextWrapPos(ImGui.GetFontSize() * 22f);
-                        ImGui.TextUnformatted(description);
-                        ImGui.PopTextWrapPos();
-                        ImGui.EndTooltip();
-                    }
+                        TcUi.Tooltip(description);
                 }
 
                 ImGui.SameLine();
@@ -1679,7 +1705,7 @@ public sealed class ConfigWindow : Window
 
                 if (ImGui.IsItemHovered())
                 {
-                    ImGui.SetTooltip(
+                    TcUi.Tooltip(
                         overridden
                             ? $"這個情境自己的句長上限是 {effectiveMax} 字（全域是 {Config.ClampedMaxPraiseLength} 字）。\n"
                               + "生成時提示詞要的字數也會跟著這個數字調整。按「編輯」可以改。"
@@ -1699,7 +1725,7 @@ public sealed class ConfigWindow : Window
                 if (ImGui.IsItemHovered())
                 {
                     var remaining = plugin.Service.CooldownRemainingSecondsOf(category);
-                    ImGui.SetTooltip(
+                    TcUi.Tooltip(
                         (ownCooldown
                             ? $"這個情境自己的冷卻是 {effectiveCooldown} 秒（全域是 {Config.CooldownSeconds} 秒）。"
                             : $"沿用全域冷卻 {effectiveCooldown} 秒。")
@@ -1727,7 +1753,7 @@ public sealed class ConfigWindow : Window
 
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
-                    ImGui.SetTooltip(
+                    TcUi.Tooltip(
                         $"只對「{PraiseCategory.DisplayName(category)}」發一次 Gemini 請求，要 {effectiveCount} 句，只寫這一個情境。\n"
                         + $"上限 {effectiveMax} 字，提示詞會照這個上限要短句。\n"
                         + "其他情境完全不動。新句子還沒有語音，要再按同一列的「合成」。");
@@ -1742,7 +1768,7 @@ public sealed class ConfigWindow : Window
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
                     var missing = total - cached;
-                    ImGui.SetTooltip(
+                    TcUi.Tooltip(
                         missing > 0
                             ? $"把「{PraiseCategory.DisplayName(category)}」還缺語音的 {missing} 句送去橋接合成（可能要跑好幾分鐘）。"
                             : $"「{PraiseCategory.DisplayName(category)}」目前沒有缺語音的句子。");
@@ -1755,7 +1781,7 @@ public sealed class ConfigWindow : Window
                     ImGui.TextDisabled("內建");
                     if (ImGui.IsItemHovered())
                     {
-                        ImGui.SetTooltip(
+                        TcUi.Tooltip(
                             "內建情境刪不掉：下次啟動會再被補回來（連同內建句），刪了等於白刪。\n"
                             + "不想聽到它的話，到上面的短句表格把那一列最左邊的「啟用」取消勾選就好。");
                     }
@@ -1772,7 +1798,7 @@ public sealed class ConfigWindow : Window
                     ImGui.EndDisabled();
 
                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                        ImGui.SetTooltip($"刪掉「{PraiseCategory.DisplayName(category)}」與它底下的 {total} 句。按下去之後還會再確認一次。");
+                        TcUi.Tooltip($"刪掉「{PraiseCategory.DisplayName(category)}」與它底下的 {total} 句。按下去之後還會再確認一次。");
                 }
             }
 
@@ -1824,7 +1850,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "建一個新的（空的）情境。建好之後用同一列的「生成」生句、「合成」做語音。\n"
                 + "別的插件可以用 IPC " + IpcContract.Praise + "(\"情境名\") 指定播這個情境。\n"
                 + "情境名就是 pool.json 的鍵，大小寫與空白都算數。");
@@ -1959,7 +1985,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "會被寫成「遊戲情境：<這段話>。」送進模型。\n"
                 + "寫清楚「發生了什麼事」與「要多短」，生出來的句子才不會空泛。\n"
                 + "留空＝退回內建的預設描述；自訂情境留空就只能用情境名當線索。");
@@ -1973,7 +1999,7 @@ public sealed class ConfigWindow : Window
         if (ImGui.IsItemHovered())
         {
             var builtinMax = PraiseCategory.DefaultMaxLength(category);
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "只給這個情境用的句長上限（字，不含空白）。"
                 + (builtinMax > 0
                     ? $"0＝沿用這個情境內建的 {builtinMax} 字。\n"
@@ -1990,7 +2016,7 @@ public sealed class ConfigWindow : Window
         if (ImGui.IsItemHovered())
         {
             var builtinMin = PraiseCategory.DefaultMinLength(category);
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "只給這個情境用的句長下限。"
                 + (builtinMin > 0
                     ? $"0＝沿用這個情境內建的 {builtinMin} 字。\n"
@@ -2026,7 +2052,7 @@ public sealed class ConfigWindow : Window
 
         ImGui.EndDisabled();
         if (running && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("有工作正在跑（生成、合成…），跑完才能儲存。草稿會留著。");
+            TcUi.Tooltip("有工作正在跑（生成、合成…），跑完才能儲存。草稿會留著。");
 
         ImGui.SameLine();
         if (ImGui.Button("取消##editCancel"))
@@ -2042,7 +2068,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "把草稿換成內建的預設描述、上限與下限改回沿用。\n"
                 + "還要按「儲存」才會生效。自訂情境沒有內建描述，會變成空的。");
         }
@@ -2074,9 +2100,7 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
-                // 仍在停用區段內：區段把 Style.Alpha 乘上 DisabledAlpha，說明框在這裡打開會跟著變淡。
-                using var fullAlpha = ImRaii.PushStyle(ImGuiStyleVar.Alpha, 1f);
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     $"把整池丟掉，回到內建的 {defaultCount} 句。\n"
                     + "🔴 不可回復。按下去之後還會再確認一次才真的執行。\n"
                     + "執行前會先把現在的 pool.json 備份成同一個資料夾裡的 pool.backup-<日期-時間>.json。");
@@ -2122,7 +2146,7 @@ public sealed class ConfigWindow : Window
         SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("存在這個插件的設定檔裡，不會進版控、不會寫進記錄檔。");
+            TcUi.Tooltip("存在這個插件的設定檔裡，不會進版控、不會寫進記錄檔。");
 
         // 🔴 遮罩過的欄位裡，「空的」與「填了但看不見」長得一模一樣。
         //    所以狀態要寫在列上——而且只寫「有沒有」，絕不回顯金鑰本身（連前幾碼都不行）。
@@ -2133,7 +2157,7 @@ public sealed class ConfigWindow : Window
             ImGui.TextColored(ColorUnknown, "（未設定）");
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("金鑰不會顯示出來，也不會寫進記錄檔。要換就直接在左邊重打一次。");
+            TcUi.Tooltip("金鑰不會顯示出來，也不會寫進記錄檔。要換就直接在左邊重打一次。");
 
         var model = Config.GeminiModel;
         ImGui.SetNextItemWidth(UiScale.Px(300f));
@@ -2146,7 +2170,7 @@ public sealed class ConfigWindow : Window
         SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(GeminiModelTooltip);
+            TcUi.Tooltip(GeminiModelTooltip);
 
         // 📌 「每個情境生幾句」在上面的情境表格表頭旁邊（同一個設定）：
         //    那顆數字直接決定每一列「生成」按下去的行為，放在按鈕旁邊才看得懂。
@@ -2172,7 +2196,7 @@ public sealed class ConfigWindow : Window
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
         {
-            ImGui.SetTooltip(
+            TcUi.Tooltip(
                 "用 Gemini 擴充所有情境，寫進 pool.json。新句子還沒有語音。\n"
                 + "📌 是「每個情境各發一次請求、各要一樣多句」，順序跑、彼此獨立——\n"
                 + "某一個情境失敗不會影響其他情境。\n"
@@ -2199,7 +2223,7 @@ public sealed class ConfigWindow : Window
         ImGui.EndDisabled();
 
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("把池裡還沒有語音的句子逐句送去橋接合成，存成 WAV 快取。可能要跑好幾分鐘。");
+            TcUi.Tooltip("把池裡還沒有語音的句子逐句送去橋接合成，存成 WAV 快取。可能要跑好幾分鐘。");
 
         if (running)
         {
@@ -2228,7 +2252,7 @@ public sealed class ConfigWindow : Window
                 const int maxOnRow = 48;
                 var shown = last.Length > maxOnRow ? last[..maxOnRow] + "…" : last;
                 ImGui.TextUnformatted($"上次結果：{shown}");
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip(last);
+                if (ImGui.IsItemHovered()) TcUi.Tooltip(last);
             }
         }
     }
@@ -2258,7 +2282,7 @@ public sealed class ConfigWindow : Window
         SaveTextFieldOnDeactivate();
 
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(LengthLimitTooltip);
+            TcUi.Tooltip(LengthLimitTooltip);
 
         var overLimit = overLimitCount;
         if (overLimit <= 0)
@@ -2278,8 +2302,7 @@ public sealed class ConfigWindow : Window
 
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
-                using var fullAlpha = ImRaii.PushStyle(ImGuiStyleVar.Alpha, 1f);
-                ImGui.SetTooltip(
+                TcUi.Tooltip(
                     "把池裡超過上限的句子從 pool.json 刪掉，連同它們已經合成好的 WAV 快取一起刪。\n"
                     + "🔴 不可回復。按下去之後還會再確認一次才真的執行。");
             }

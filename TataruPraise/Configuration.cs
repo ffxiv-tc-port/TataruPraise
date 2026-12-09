@@ -24,6 +24,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>播放音量（0～1）。</summary>
     public float Volume { get; set; } = 0.8f;
 
+    /// <summary>設定視窗的固定說明全部展開（「顯示全部說明」）。預設關：說明收在說明圖示裡。</summary>
+    public bool ShowAllDescriptions { get; set; } = false;
+
     // ── 逐事件開關（全部預設關）─────────────────────────────────────
     public bool TriggerDutyComplete { get; set; } = false;
     public bool TriggerLevelUp { get; set; } = false;
