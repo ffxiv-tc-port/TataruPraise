@@ -571,121 +571,124 @@ public sealed class ConfigWindow : Window
 
         ImGui.Spacing();
         ImGui.Separator();
-        ImGui.TextDisabled("戰鬥警示（只讀狀態、只出聲，不會做任何遊戲操作）");
-
-        var lowHp = Config.TriggerLowHp;
-        if (ImGui.Checkbox("血量低", ref lowHp)) { Config.TriggerLowHp = lowHp; Config.Save(); }
-        if (ImGui.IsItemHovered())
-            TcUi.Tooltip(LowHpTooltip);
-
-        ImGui.Indent();
-        var hpThreshold = Config.LowHpThresholdPercent;
-        ImGui.SetNextItemWidth(UiScale.Px(200f));
-        if (ImGui.SliderInt("血量門檻（%）##lowHpThreshold", ref hpThreshold, 1, 99))
-        {
-            Config.LowHpThresholdPercent = Math.Clamp(hpThreshold, 1, 99);
-            textFieldDirty = true;
-        }
-
-        SaveTextFieldOnDeactivate();
-
-        ImGui.Unindent();
-
-        var marked = Config.TriggerMarkedByMany;
-        if (ImGui.Checkbox("被大量敵人標記（僅 PvP）", ref marked)) { Config.TriggerMarkedByMany = marked; Config.Save(); }
-        if (ImGui.IsItemHovered())
-            TcUi.Tooltip(MarkedByManyTooltip);
-
-        ImGui.Indent();
-        var markedCount = Config.MarkedByManyCount;
-        ImGui.SetNextItemWidth(UiScale.Px(200f));
-        if (ImGui.SliderInt("幾個人鎖定我才算##markedCount", ref markedCount, 1, 8))
-        {
-            Config.MarkedByManyCount = Math.Clamp(markedCount, 1, 8);
-            textFieldDirty = true;
-        }
-
-        SaveTextFieldOnDeactivate();
-
-        ImGui.Unindent();
-
-        var behind = Config.TriggerEnemyBehind;
-        if (ImGui.Checkbox("敵人從後面來（僅 PvP）", ref behind)) { Config.TriggerEnemyBehind = behind; Config.Save(); }
-        if (ImGui.IsItemHovered())
-            TcUi.Tooltip(EnemyBehindTooltip);
-
-        ImGui.Indent();
-        var behindRange = Config.EnemyBehindRange;
-        ImGui.SetNextItemWidth(UiScale.Px(200f));
-        if (ImGui.SliderFloat("距離（碼）##behindRange", ref behindRange, 1f, 50f, "%.0f"))
-        {
-            Config.EnemyBehindRange = Math.Clamp(behindRange, 1f, 50f);
-            textFieldDirty = true;
-        }
-
-        SaveTextFieldOnDeactivate();
-
-        var behindCount = Config.EnemyBehindCount;
-        ImGui.SetNextItemWidth(UiScale.Px(200f));
-        if (ImGui.SliderInt("幾個人繞到後面才算##behindCount", ref behindCount, 1, 8))
-        {
-            Config.EnemyBehindCount = Math.Clamp(behindCount, 1, 8);
-            textFieldDirty = true;
-        }
-
-        SaveTextFieldOnDeactivate();
-
-        ImGui.Unindent();
-
+        var combatOpen = ImGui.CollapsingHeader("戰鬥警示（只讀狀態、只出聲，不會做任何遊戲操作）###tp-combat");
         DrawPvpJudgeState();
+        if (combatOpen)
+        {
+            var lowHp = Config.TriggerLowHp;
+            if (ImGui.Checkbox("血量低", ref lowHp)) { Config.TriggerLowHp = lowHp; Config.Save(); }
+            if (ImGui.IsItemHovered())
+                TcUi.Tooltip(LowHpTooltip);
+
+            ImGui.Indent();
+            var hpThreshold = Config.LowHpThresholdPercent;
+            ImGui.SetNextItemWidth(UiScale.Px(200f));
+            if (ImGui.SliderInt("血量門檻（%）##lowHpThreshold", ref hpThreshold, 1, 99))
+            {
+                Config.LowHpThresholdPercent = Math.Clamp(hpThreshold, 1, 99);
+                textFieldDirty = true;
+            }
+
+            SaveTextFieldOnDeactivate();
+
+            ImGui.Unindent();
+
+            var marked = Config.TriggerMarkedByMany;
+            if (ImGui.Checkbox("被大量敵人標記（僅 PvP）", ref marked)) { Config.TriggerMarkedByMany = marked; Config.Save(); }
+            if (ImGui.IsItemHovered())
+                TcUi.Tooltip(MarkedByManyTooltip);
+
+            ImGui.Indent();
+            var markedCount = Config.MarkedByManyCount;
+            ImGui.SetNextItemWidth(UiScale.Px(200f));
+            if (ImGui.SliderInt("幾個人鎖定我才算##markedCount", ref markedCount, 1, 8))
+            {
+                Config.MarkedByManyCount = Math.Clamp(markedCount, 1, 8);
+                textFieldDirty = true;
+            }
+
+            SaveTextFieldOnDeactivate();
+
+            ImGui.Unindent();
+
+            var behind = Config.TriggerEnemyBehind;
+            if (ImGui.Checkbox("敵人從後面來（僅 PvP）", ref behind)) { Config.TriggerEnemyBehind = behind; Config.Save(); }
+            if (ImGui.IsItemHovered())
+                TcUi.Tooltip(EnemyBehindTooltip);
+
+            ImGui.Indent();
+            var behindRange = Config.EnemyBehindRange;
+            ImGui.SetNextItemWidth(UiScale.Px(200f));
+            if (ImGui.SliderFloat("距離（碼）##behindRange", ref behindRange, 1f, 50f, "%.0f"))
+            {
+                Config.EnemyBehindRange = Math.Clamp(behindRange, 1f, 50f);
+                textFieldDirty = true;
+            }
+
+            SaveTextFieldOnDeactivate();
+
+            var behindCount = Config.EnemyBehindCount;
+            ImGui.SetNextItemWidth(UiScale.Px(200f));
+            if (ImGui.SliderInt("幾個人繞到後面才算##behindCount", ref behindCount, 1, 8))
+            {
+                Config.EnemyBehindCount = Math.Clamp(behindCount, 1, 8);
+                textFieldDirty = true;
+            }
+
+            SaveTextFieldOnDeactivate();
+
+            ImGui.Unindent();
+        }
 
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();
-        ImGui.TextDisabled("內建通知（只讀狀態、純出聲，不會替你按任何按鈕）");
-        TcUi.FoldText("其餘情境（潛水艇、製作、宇宙、任務開始…）沒有內建觸發，由別的插件用 IPC 呼叫。", expandedHelp, Config.ShowAllDescriptions);
-        ImGui.Spacing();
-
-        var tell = Config.TriggerTellReceived;
-        if (ImGui.Checkbox("被密語", ref tell)) { Config.TriggerTellReceived = tell; Config.Save(); }
-        if (ImGui.IsItemHovered())
+        if (ImGui.CollapsingHeader("內建通知（只讀狀態、純出聲，不會替你按任何按鈕）###tp-builtin"))
         {
-            TcUi.Tooltip(
-                "有人傳密語給你的時候出聲。判準只有聊天類型（TellIncoming），不比對任何文字。" + "\n"
-                + "自己送出去的密語（TellOutgoing）不算，所以不會自己喊自己。" + "\n"
-                + "※情境鍵是「被密語」，跟外部插件叫的「私訊」是兩個鍵——兩邊都開就會聽到兩次。");
+            TcUi.FoldText("其餘情境（潛水艇、製作、宇宙、任務開始…）沒有內建觸發，由別的插件用 IPC 呼叫。", expandedHelp, Config.ShowAllDescriptions);
+            ImGui.Spacing();
+
+            var tell = Config.TriggerTellReceived;
+            if (ImGui.Checkbox("被密語", ref tell)) { Config.TriggerTellReceived = tell; Config.Save(); }
+            if (ImGui.IsItemHovered())
+            {
+                TcUi.Tooltip(
+                    "有人傳密語給你的時候出聲。判準只有聊天類型（TellIncoming），不比對任何文字。" + "\n"
+                    + "自己送出去的密語（TellOutgoing）不算，所以不會自己喊自己。" + "\n"
+                    + "※情境鍵是「被密語」，跟外部插件叫的「私訊」是兩個鍵——兩邊都開就會聽到兩次。");
+            }
+
+            var cfPop = Config.TriggerDutyPop;
+            if (ImGui.Checkbox("副本排到（內建）", ref cfPop)) { Config.TriggerDutyPop = cfPop; Config.Save(); }
+            if (ImGui.IsItemHovered())
+                TcUi.Tooltip(DutyPopTooltip);
+
+            var partyInvite = Config.TriggerPartyInvite;
+            if (ImGui.Checkbox("組隊邀請", ref partyInvite)) { Config.TriggerPartyInvite = partyInvite; Config.Save(); }
+            if (ImGui.IsItemHovered())
+            {
+                MarkedTooltip(
+                    "有人邀你入隊、邀請視窗跳出來的時候出聲。" + "\n"
+                    + "● 只是聽那個視窗有沒有出現，不會替你按同意或拒絕。" + "\n"
+                    + "▲ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
+            }
+
+            var trade = Config.TriggerTradeRequest;
+            if (ImGui.Checkbox("交易請求", ref trade)) { Config.TriggerTradeRequest = trade; Config.Save(); }
+            if (ImGui.IsItemHovered())
+            {
+                MarkedTooltip(
+                    "有人跟你要求交易、交易視窗跳出來的時候出聲。" + "\n"
+                    + "● 只是聽那個視窗有沒有出現，不會替你按任何按鈕。" + "\n"
+                    + "※你自己主動找人交易時開的也是同一個視窗，所以那時候也會響一次。" + "\n"
+                    + "▲ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
+            }
+
+            var readyCheck = Config.TriggerReadyCheck;
+            if (ImGui.Checkbox("準備確認（提示框跳出時）", ref readyCheck)) { Config.TriggerReadyCheck = readyCheck; Config.Save(); }
+            if (ImGui.IsItemHovered())
+                MarkedTooltip(ReadyCheckTooltip);
         }
-
-        var cfPop = Config.TriggerDutyPop;
-        if (ImGui.Checkbox("副本排到（內建）", ref cfPop)) { Config.TriggerDutyPop = cfPop; Config.Save(); }
-        if (ImGui.IsItemHovered())
-            TcUi.Tooltip(DutyPopTooltip);
-
-        var partyInvite = Config.TriggerPartyInvite;
-        if (ImGui.Checkbox("組隊邀請", ref partyInvite)) { Config.TriggerPartyInvite = partyInvite; Config.Save(); }
-        if (ImGui.IsItemHovered())
-        {
-            MarkedTooltip(
-                "有人邀你入隊、邀請視窗跳出來的時候出聲。" + "\n"
-                + "● 只是聽那個視窗有沒有出現，不會替你按同意或拒絕。" + "\n"
-                + "▲ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
-        }
-
-        var trade = Config.TriggerTradeRequest;
-        if (ImGui.Checkbox("交易請求", ref trade)) { Config.TriggerTradeRequest = trade; Config.Save(); }
-        if (ImGui.IsItemHovered())
-        {
-            MarkedTooltip(
-                "有人跟你要求交易、交易視窗跳出來的時候出聲。" + "\n"
-                + "● 只是聽那個視窗有沒有出現，不會替你按任何按鈕。" + "\n"
-                + "※你自己主動找人交易時開的也是同一個視窗，所以那時候也會響一次。" + "\n"
-                + "▲ 沒響的話多半是視窗名字對不上（失敗形狀就是不響、不會有錯誤訊息）。");
-        }
-
-        var readyCheck = Config.TriggerReadyCheck;
-        if (ImGui.Checkbox("準備確認（提示框跳出時）", ref readyCheck)) { Config.TriggerReadyCheck = readyCheck; Config.Save(); }
-        if (ImGui.IsItemHovered())
-            MarkedTooltip(ReadyCheckTooltip);
 
         ImGui.Spacing();
         ImGui.Separator();
